@@ -1,0 +1,24 @@
+# Fly.io low-latency multiplayer deploy config
+# Run: fly launch --copy-config  (pick the region closest to you & your friends, e.g. bom, sin, fra, iad)
+app = "district-07-ffa"
+primary_region = "sin"
+
+[http_service]
+  internal_port = 3000
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+  processes = ["app"]
+
+  [[http_service.checks]]
+    interval = "15s"
+    timeout = "3s"
+    grace_period = "5s"
+    method = "GET"
+    path = "/health"
+
+[[vm]]
+  memory = "256mb"
+  cpu_kind = "shared"
+  cpus = 1
