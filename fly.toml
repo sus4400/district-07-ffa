@@ -4,7 +4,7 @@ app = "district-07-ffa"
 primary_region = "sin"
 
 [http_service]
-  internal_port = 3000
+  internal_port = 7860
   force_https = true
   auto_stop_machines = "stop"
   auto_start_machines = true

@@ -1,3 +1,13 @@
+---
+title: District 07 FFA
+emoji: 🎯
+colorFrom: yellow
+colorTo: gray
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 # District 07 — Ricochet Arena FPS
 
 Multiplayer browser FPS built with Three.js + Node.js/WebSockets (`ws`):
@@ -15,11 +25,11 @@ npm start
 # Open http://localhost:3000
 ```
 
-## Deploy Online
-- **Render (Free, no credit card required — Singapore region):**
-  [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/sus4400/district-07-ffa)
-- **Fly.io (Global low-latency edge):**
-  ```bash
-  fly launch --copy-config
-  ```
-- **Railway:** Create a new project from this GitHub repo (uses `Dockerfile` / `node server.js` automatically).
+## Deploy on Hugging Face Spaces (Free Docker Space, No Card Required)
+1. Create a new Space at https://huggingface.co/new-space with **SDK: Docker (Blank)** and **CPU basic (Free)**.
+2. Push this repo to your Space:
+   ```bash
+   git remote add hf https://huggingface.co/spaces/<YOUR_HF_USERNAME>/district-07-ffa
+   git push hf main --force
+   ```
+3. Wait ~45 seconds for Docker to build, then open your live `https://<YOUR_HF_USERNAME>-district-07-ffa.hf.space` URL!
