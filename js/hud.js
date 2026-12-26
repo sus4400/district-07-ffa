@@ -15,14 +15,16 @@ export function randomCallsign() {
 
 export class Hud {
   constructor({
-    onSelect, onSelectWeapon, onToggleSpecialist, onDeploy, onToggleMute, onToggleView, onTogglePT, onMapPing,
+    onSelect, onSelectWeapon, onToggleSpecialist, onDeploy, onToggleMute, onToggleMusic, onToggleView, onTogglePT, onMapPing,
     onOpenDraft, onCloseDraft, onPickCard, onPickArenaCard, onRemoveCard, onRerollDraft, onToggleBrowseAll,
+    onOpenSettings, onCloseSettings, onSettingChange, onResetSettings,
   }) {
     this.onSelect = onSelect;
     this.onSelectWeapon = onSelectWeapon;
     this.onToggleSpecialist = onToggleSpecialist;
     this.onDeploy = onDeploy;
     this.onToggleMute = onToggleMute;
+    this.onToggleMusic = onToggleMusic;
     this.onToggleView = onToggleView;
     this.onTogglePT = onTogglePT;
     this.onMapPing = onMapPing;
@@ -33,6 +35,10 @@ export class Hud {
     this.onRemoveCard = onRemoveCard;
     this.onRerollDraft = onRerollDraft;
     this.onToggleBrowseAll = onToggleBrowseAll;
+    this.onOpenSettings = onOpenSettings;
+    this.onCloseSettings = onCloseSettings;
+    this.onSettingChange = onSettingChange;
+    this.onResetSettings = onResetSettings;
 
     this.buttons = [0, 1, 2, 3].map((i) => $('btn' + i));
     this.status = $('status');
@@ -91,9 +97,35 @@ export class Hud {
     this.helpBtn = $('helpBtn');
     this.helpBox = $('helpBox');
     this.muteBtn = $('muteBtn');
+    this.bgmBtn = $('bgmBtn');
+    this.setBtn = $('setBtn');
     this.viewBtn = $('viewBtn');
     this.ptBtn = $('ptBtn');
     this.ptSplitLbl = $('ptSplitLbl');
+    this.medalStack = $('medalStack');
+    this.parryPill = $('parryPill');
+    this.parryLbl = $('parryLbl');
+    this.parryBar = $('parryBar');
+    this.mirrorPill = $('mirrorPill');
+    this.mirrorLbl = $('mirrorLbl');
+    this.mirrorBar = $('mirrorBar');
+    this.settingsModal = $('settingsModal');
+    this.setCloseBtn = $('setCloseBtn');
+    this.setDoneBtn = $('setDoneBtn');
+    this.setResetBtn = $('setResetBtn');
+    this.setSens = $('setSens');
+    this.setSensVal = $('setSensVal');
+    this.setFov = $('setFov');
+    this.setFovVal = $('setFovVal');
+    this.setBgmVol = $('setBgmVol');
+    this.setBgmVolVal = $('setBgmVolVal');
+    this.setAaVal = $('setAaVal');
+    this.setAaOn = $('setAaOn');
+    this.setAaOff = $('setAaOff');
+    this.setPtVal = $('setPtVal');
+    this.setPtOn = $('setPtOn');
+    this.setPtSplit = $('setPtSplit');
+    this.setPtOff = $('setPtOff');
     this.cardsBtn = $('cardsBtn');
     this.activeCardsEl = $('activeCards');
     this.draftEl = $('draft');
@@ -140,6 +172,25 @@ export class Hud {
       if (this.onToggleMute) this.setMuted(this.onToggleMute());
       this.muteBtn.blur();
     });
+    this.bgmBtn?.addEventListener('click', () => {
+      if (this.onToggleMusic) this.setMusicMuted(this.onToggleMusic());
+      this.bgmBtn.blur();
+    });
+    this.setBtn?.addEventListener('click', () => {
+      this.onOpenSettings?.();
+      this.setBtn.blur();
+    });
+    this.setCloseBtn?.addEventListener('click', () => this.onCloseSettings?.());
+    this.setDoneBtn?.addEventListener('click', () => this.onCloseSettings?.());
+    this.setResetBtn?.addEventListener('click', () => this.onResetSettings?.());
+    this.setSens?.addEventListener('input', () => this.onSettingChange?.({ sens: Number(this.setSens.value) }));
+    this.setFov?.addEventListener('input', () => this.onSettingChange?.({ fov: Number(this.setFov.value) }));
+    this.setBgmVol?.addEventListener('input', () => this.onSettingChange?.({ bgmVol: Number(this.setBgmVol.value) / 100 }));
+    this.setAaOn?.addEventListener('click', () => this.onSettingChange?.({ aimAssist: true }));
+    this.setAaOff?.addEventListener('click', () => this.onSettingChange?.({ aimAssist: false }));
+    this.setPtOn?.addEventListener('click', () => this.onSettingChange?.({ ptDefault: 'on' }));
+    this.setPtSplit?.addEventListener('click', () => this.onSettingChange?.({ ptDefault: 'split' }));
+    this.setPtOff?.addEventListener('click', () => this.onSettingChange?.({ ptDefault: 'off' }));
     this.viewBtn?.addEventListener('click', () => {
       this.onToggleView?.();
       this.viewBtn.blur();
@@ -424,7 +475,7 @@ export class Hud {
     this.specBar.style.width = Math.max(0, Math.min(100, energy)) + '%';
   }
 
-  drawMinimap(city, local, remotes, drops, pings, specPads = [], hill = null, myId = null) {
+  drawMinimap(city, local, remotes, drops, pings, specPads = [], hill = null, myId = null, mirrors = null) {
     const g = this.mapCtx;
     if (!g) return;
     const now = performance.now();
@@ -483,6 +534,19 @@ export class Hud {
         g.beginPath();
         g.moveTo(cx - df.cos * hl, cz - df.sin * hl);
         g.lineTo(cx + df.cos * hl, cz + df.sin * hl);
+        g.stroke();
+      }
+    }
+    // Deployable 45° Holographic Energy Mirrors (bright cyan slashes!)
+    if (mirrors && mirrors.size > 0) {
+      g.strokeStyle = '#52f2ff';
+      g.lineWidth = 2.4;
+      for (const m of mirrors.values()) {
+        const cx = toPx(m.x), cz = toPx(m.z);
+        const hl = Math.max(3.0, (((m.w || 3.8) * 0.5) / EXTENT) * S);
+        g.beginPath();
+        g.moveTo(cx - m.cos * hl, cz - m.sin * hl);
+        g.lineTo(cx + m.cos * hl, cz + m.sin * hl);
         g.stroke();
       }
     }
@@ -643,6 +707,59 @@ export class Hud {
     if (!this.muteBtn) return;
     this.muteBtn.textContent = muted ? 'SFX OFF' : 'SFX ON';
     this.muteBtn.classList.toggle('on', !muted);
+  }
+
+  setMusicMuted(muted) {
+    if (!this.bgmBtn) return;
+    this.bgmBtn.textContent = muted ? 'BGM OFF' : 'BGM';
+    this.bgmBtn.classList.toggle('on', !muted);
+  }
+
+  setSettingsOpen(open) {
+    this.settingsModal?.classList.toggle('open', !!open);
+    this.setBtn?.classList.toggle('on', !!open);
+  }
+
+  syncSettingsUI(s) {
+    if (!s) return;
+    if (this.setSens) this.setSens.value = String(s.sens);
+    if (this.setSensVal) this.setSensVal.textContent = `${Number(s.sens).toFixed(2)}×`;
+    if (this.setFov) this.setFov.value = String(s.fov);
+    if (this.setFovVal) this.setFovVal.textContent = `${Math.round(s.fov)}°`;
+    if (this.setBgmVol) this.setBgmVol.value = String(Math.round(s.bgmVol * 100));
+    if (this.setBgmVolVal) this.setBgmVolVal.textContent = `${Math.round(s.bgmVol * 100)}%`;
+    if (this.setAaVal) this.setAaVal.textContent = s.aimAssist ? 'ON' : 'OFF';
+    this.setAaOn?.classList.toggle('on', !!s.aimAssist);
+    this.setAaOff?.classList.toggle('on', !s.aimAssist);
+    const pt = s.ptDefault || 'on';
+    if (this.setPtVal) this.setPtVal.textContent = pt.toUpperCase();
+    this.setPtOn?.classList.toggle('on', pt === 'on');
+    this.setPtSplit?.classList.toggle('on', pt === 'split');
+    this.setPtOff?.classList.toggle('on', pt === 'off');
+  }
+
+  setTacticalCooldowns(parryProg, parrySec, mirrorProg, mirrorSec) {
+    const pk = `${Math.round(parryProg * 20)}|${Math.round(mirrorProg * 20)}`;
+    if (this._last.tact === pk) return;
+    this._last.tact = pk;
+    if (this.parryBar) this.parryBar.style.width = `${Math.round(parryProg * 100)}%`;
+    if (this.parryLbl) this.parryLbl.textContent = parryProg >= 0.99 ? 'RDY' : `${parrySec.toFixed(1)}s`;
+    this.parryPill?.classList.toggle('cool', parryProg < 0.99);
+    if (this.mirrorBar) this.mirrorBar.style.width = `${Math.round(mirrorProg * 100)}%`;
+    if (this.mirrorLbl) this.mirrorLbl.textContent = mirrorProg >= 0.99 ? 'RDY' : `${mirrorSec.toFixed(1)}s`;
+    this.mirrorPill?.classList.toggle('cool', mirrorProg < 0.99);
+  }
+
+  pushMedal(title, pts = 0, color = '#e9f542') {
+    if (!this.medalStack || !title) return;
+    const el = document.createElement('div');
+    el.className = 'medal-badge';
+    el.style.setProperty('--mc', color);
+    el.innerHTML = `<span class="mb-title">${esc(title)}</span>` + (pts > 0 ? `<span class="mb-pts">+${pts}</span>` : '');
+    this.medalStack.appendChild(el);
+    while (this.medalStack.children.length > 3) this.medalStack.firstChild.remove();
+    setTimeout(() => el.classList.add('out'), 2100);
+    setTimeout(() => el.remove(), 2500);
   }
 
   setPointerLocked(locked, deployed) {

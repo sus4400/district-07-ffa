@@ -98,9 +98,36 @@ const CAM = {
   minPitch: -1.32,    // near-vertical FPS look up
   maxPitch: 1.32,     // near-vertical FPS look down
   turnTime: 0.35,
+  baseSensX: 0.0023,
+  baseSensY: 0.0021,
   sensX: 0.0023,
   sensY: 0.0021,
 };
+
+// Persistent Quick Settings (saved in localStorage)
+const DEFAULT_SETTINGS = {
+  sens: 1.0,
+  fov: 78,
+  aimAssist: true,
+  ptDefault: 'on',
+  bgmVol: sfx.musicVol,
+};
+const settings = { ...DEFAULT_SETTINGS };
+try {
+  const raw = localStorage.getItem('district-settings-v1');
+  if (raw) {
+    const parsed = JSON.parse(raw);
+    if (Number.isFinite(parsed.sens)) settings.sens = clamp(parsed.sens, 0.3, 2.5);
+    if (Number.isFinite(parsed.fov)) settings.fov = clamp(Math.round(parsed.fov), 65, 105);
+    if (typeof parsed.aimAssist === 'boolean') settings.aimAssist = parsed.aimAssist;
+    if (['on', 'split', 'off'].includes(parsed.ptDefault)) settings.ptDefault = parsed.ptDefault;
+    if (Number.isFinite(parsed.bgmVol)) settings.bgmVol = clamp(parsed.bgmVol, 0, 1);
+  }
+} catch {}
+CAM.sensX = CAM.baseSensX * settings.sens;
+CAM.sensY = CAM.baseSensY * settings.sens;
+sfx.setMusicVolume(settings.bgmVol);
+pathTracer.setMode(settings.ptDefault);
 const cam = {
   yaw: 0, pitch: 0.06,
   curPitch: CAM.introPitch,
@@ -141,6 +168,11 @@ const local = {
   airJumps: 1,        // double jump charge!
   doubleJumpMsgUntil: 0,
   jumpPadMsgUntil: 0,
+  recoilJumpUntil: 0,
+  parryCoolUntil: 0,
+  mirrorCoolUntil: 0,
+  streak: 0,
+  lastCombatAt: 0,
   jumpPadCool: 0,
   groundY: 0,
   sliding: false,
@@ -441,12 +473,55 @@ function closeDraft(lockAim = true) {
   hud.setPointerLocked(pointerLocked, deployed);
 }
 
+let settingsOpen = false;
+function saveSettings() {
+  try { localStorage.setItem('district-settings-v1', JSON.stringify(settings)); } catch {}
+}
+function applySettings(patch = {}) {
+  if (patch.sens !== undefined && Number.isFinite(patch.sens)) settings.sens = clamp(patch.sens, 0.3, 2.5);
+  if (patch.fov !== undefined && Number.isFinite(patch.fov)) settings.fov = clamp(Math.round(patch.fov), 65, 105);
+  if (patch.aimAssist !== undefined) settings.aimAssist = !!patch.aimAssist;
+  if (patch.ptDefault !== undefined && ['on', 'split', 'off'].includes(patch.ptDefault)) {
+    settings.ptDefault = patch.ptDefault;
+    pathTracer.setMode(settings.ptDefault);
+    hud.setPTMode(pathTracer.mode);
+  }
+  if (patch.bgmVol !== undefined && Number.isFinite(patch.bgmVol)) {
+    settings.bgmVol = clamp(patch.bgmVol, 0, 1);
+    sfx.setMusicVolume(settings.bgmVol);
+  }
+  CAM.sensX = CAM.baseSensX * settings.sens;
+  CAM.sensY = CAM.baseSensY * settings.sens;
+  saveSettings();
+  hud.syncSettingsUI(settings);
+}
+function openSettings() {
+  if (draftOpen) closeDraft(false);
+  settingsOpen = true;
+  fireGunHeld = false;
+  fireRocketHeld = false;
+  if (document.pointerLockElement === canvas && document.exitPointerLock) {
+    try { document.exitPointerLock(); } catch {}
+  }
+  hud.syncSettingsUI(settings);
+  hud.setSettingsOpen(true);
+  hud.setPointerLocked(false, false);
+}
+function closeSettings(lockAim = true) {
+  if (!settingsOpen) return;
+  settingsOpen = false;
+  hud.setSettingsOpen(false);
+  if (lockAim && deployed) requestAimLock();
+  hud.setPointerLocked(pointerLocked, deployed && !draftOpen);
+}
+
 const hud = new Hud({
   onSelect: (i) => selectChar(i),
   onSelectWeapon: (w) => selectPrimary(w),
   onToggleSpecialist: () => toggleSpecialist(),
   onDeploy: (name) => {
     sfx.unlock();
+    sfx.startMusic();
     local.name = name;
     deployed = true;
     local.turn = 0;
@@ -455,6 +530,7 @@ const hud = new Hud({
     openDraft(true);
   },
   onToggleMute: () => sfx.toggleMute(),
+  onToggleMusic: () => sfx.toggleMusic(),
   onToggleView: () => {
     fpsMode = !fpsMode;
     hud.setViewMode(fpsMode);
@@ -465,7 +541,11 @@ const hud = new Hud({
     const py = floorHeightAt(city, wx, wz, 90, 0.2, 0.2);
     send({ t: 'ping', x: wx, y: py, z: wz, kind: 'loc' });
   },
-  onOpenDraft: () => (draftOpen ? closeDraft(true) : openDraft(false)),
+  onOpenDraft: () => {
+    if (settingsOpen) closeSettings(false);
+    if (draftOpen) closeDraft(true);
+    else openDraft(false);
+  },
   onCloseDraft: () => closeDraft(true),
   onPickCard: (cardId) => {
     toggleCard(cardId);
@@ -482,8 +562,14 @@ const hud = new Hud({
     draftBrowseAll = !draftBrowseAll;
     hud.renderDraft(draftHand, local.cards, local.stats, draftBrowseAll, arenaOffer, activeArenaCard);
   },
+  onOpenSettings: () => (settingsOpen ? closeSettings(true) : openSettings()),
+  onCloseSettings: () => closeSettings(true),
+  onSettingChange: (patch) => applySettings(patch),
+  onResetSettings: () => applySettings({ sens: 1.0, fov: 78, aimAssist: true, ptDefault: 'on', bgmVol: 0.42 }),
 });
 hud.setMuted(sfx.muted);
+hud.setMusicMuted(sfx.musicMuted);
+hud.syncSettingsUI(settings);
 hud.setViewMode(fpsMode);
 hud.setPTMode(pathTracer.mode);
 rebuildLocalChar(local.char);
@@ -552,6 +638,11 @@ function isTyping() {
 window.addEventListener('keydown', (e) => {
   if (isTyping()) return;
   if (['Space', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+  if (settingsOpen) {
+    if (e.repeat) return;
+    if (e.code === 'Escape' || e.code === 'KeyO') { e.preventDefault(); closeSettings(true); }
+    return;
+  }
   if (draftOpen) {
     if (e.repeat) return;
     if (e.code === 'Escape' || e.code === 'KeyC') { e.preventDefault(); closeDraft(true); }
@@ -575,19 +666,21 @@ window.addEventListener('keydown', (e) => {
   else if (e.code === 'KeyZ') { sfx.unlock(); tryWorldPing(); }
   else if (e.code === 'Tab') cycleChar(e.shiftKey ? -1 : 1);
   else if (e.code === 'Space') local.jumpBuf = 0.14;
-  else if (e.code === 'KeyF') { sfx.unlock(); beginPrimaryTrigger(); }
+  else if (e.code === 'KeyF') { sfx.unlock(); tryMeleeParry(); }
+  else if (e.code === 'KeyT') { sfx.unlock(); tryDeployMirror(); }
   else if (e.code === 'KeyG') { sfx.unlock(); fireRocketHeld = true; }
   else if (e.code === 'KeyE') { sfx.unlock(); tryGrapple(); }
   else if (e.code === 'KeyC' && deployed) { sfx.unlock(); openDraft(false); }
+  else if (e.code === 'KeyO') { sfx.unlock(); openSettings(); }
   else if (e.code === 'KeyV' && deployed) { fpsMode = !fpsMode; hud.setViewMode(fpsMode); }
   else if (e.code === 'KeyP') cyclePathTracing();
   else if (e.code === 'KeyH') hud.toggleHelp();
   else if (e.code === 'KeyM') hud.setMuted(sfx.toggleMute());
+  else if (e.code === 'KeyN') hud.setMusicMuted(sfx.toggleMusic());
 }, true);
 
 window.addEventListener('keyup', (e) => {
   keys.delete(e.code);
-  if (e.code === 'KeyF') endPrimaryTrigger();
   if (e.code === 'KeyG') fireRocketHeld = false;
 }, true);
 
@@ -602,7 +695,7 @@ window.addEventListener('blur', () => {
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 canvas.addEventListener('mousedown', (e) => {
-  if (isTyping() || draftOpen) return;
+  if (isTyping() || draftOpen || settingsOpen) return;
   sfx.unlock();
   e.preventDefault();
   if (!deployed) return;
@@ -684,6 +777,7 @@ let nextShotId = 1;
 const projectiles = new Map();
 const remotes = new Map();
 const drops = new Map(); // dropId -> { id, kind, x, y, z }
+const mirrors = new Map(); // mirrorId -> { id, owner, x, y, z, w, h, thick, rotY, cos, sin }
 const detonated = new Set();
 let lastNetPingAt = 0;
 
@@ -723,6 +817,8 @@ function connect() {
     clearProjectiles();
     drops.clear();
     effects.clearDrops();
+    mirrors.clear();
+    effects.clearMirrors();
     hud.setStatus(deployed ? 'OFFLINE — RETRYING' : 'STANDBY', 'offline');
     if (deployed) reconnectAt = nowMs() + 1600;
   };
@@ -811,6 +907,9 @@ function handleMessage(msg) {
       drops.clear();
       effects.clearDrops();
       for (const d of msg.drops || []) { drops.set(d.id, d); effects.addDrop(d); }
+      mirrors.clear();
+      effects.clearMirrors();
+      for (const m of msg.mirrors || []) { mirrors.set(m.id, m); effects.addMirror(m); }
       if (Array.isArray(msg.specPads)) {
         specPads = msg.specPads;
         effects.syncSpecialistPads(specPads);
@@ -1096,16 +1195,75 @@ function handleEvent(ev) {
       }
       break;
     }
+    case 'mirrorAdd': {
+      if (ev.mirror) {
+        mirrors.set(ev.mirror.id, ev.mirror);
+        effects.addMirror(ev.mirror);
+        const d = Math.hypot(ev.mirror.x - local.x, ev.mirror.z - local.z);
+        if (d < 42) sfx.mirrorDeploy();
+      }
+      break;
+    }
+    case 'mirrorGone': {
+      mirrors.delete(ev.id);
+      effects.removeMirror(ev.id);
+      break;
+    }
+    case 'meleeFx': {
+      effects.meleeSlash(ev.x, ev.y, ev.z, ev.dx, ev.dy, ev.dz, !!ev.parried);
+      if (ev.by !== myId) {
+        const d = Math.hypot(ev.x - local.x, ev.y - local.y, ev.z - local.z);
+        if (d < 28) {
+          if (ev.parried) sfx.parry();
+          else sfx.melee();
+        }
+      }
+      break;
+    }
+    case 'parry': {
+      const p = projectiles.get(ev.projId);
+      if (p) {
+        p.owner = ev.by;
+        p.x = ev.x; p.y = ev.y; p.z = ev.z;
+        p.vx = ev.vx; p.vy = ev.vy; p.vz = ev.vz;
+        p.age = 0;
+        p.parried = true;
+      }
+      effects.orientedRing(ev.x, ev.y, ev.z, 0, 1, 0, 0xffe84d, 2.8, 0.32);
+      if (ev.by === myId) {
+        viewModel.playMelee(true);
+        sfx.parry();
+        shake = Math.max(shake, 0.28);
+        local.lastCombatAt = gameTime;
+        const lbl = ev.projType === 'rocket' ? 'ROCKET PARRY' : 'BULLET PARRY';
+        hud.pushMedal(lbl, 35, '#ffe84d');
+      }
+      break;
+    }
+    case 'knock': {
+      if (ev.target === myId && local.alive) {
+        local.vx += Number(ev.vx) || 0;
+        local.vz += Number(ev.vz) || 0;
+        local.vy = Math.max(local.vy, Number(ev.vy) || 5.5);
+        local.onGround = false;
+        local.sliding = false;
+        shake = Math.max(shake, 0.24);
+      }
+      break;
+    }
     case 'kill': {
       const wn = String(ev.weapon || '').toUpperCase();
+      const medals = Array.isArray(ev.medals) ? ev.medals : [];
+      const tagHtml = medals.slice(0, 2).map((m) => `<span class="mtag">${esc(m)}</span>`).join('');
       if (ev.killer) {
-        hud.feed(`<b>${esc(ev.killerName)}</b> <span class="wpn">${wn}</span> <b>${esc(ev.victimName)}</b>`);
+        hud.feed(`<b>${esc(ev.killerName)}</b> <span class="wpn">${wn}</span> <b>${esc(ev.victimName)}</b>${tagHtml}`);
       } else {
         hud.feed(`<b>${esc(ev.victimName)}</b> eliminated`);
       }
       if (ev.victim === myId) {
         local.alive = false;
         local.hp = 0;
+        local.streak = 0;
         local.spec = null;
         local.specEnergy = 0;
         local.specActive = false;
@@ -1126,9 +1284,30 @@ function handleEvent(ev) {
         }
       }
       if (ev.killer === myId) {
-        hud.hitmarker(true, 0, false);
+        local.streak = ev.streak || (local.streak + 1);
+        local.lastCombatAt = gameTime;
+        hud.hitmarker(true, 0, medals.includes('BANK SHOT'));
         sfx.hit(true);
         draftHand = dealCards(3, local.cards);
+        const medalColors = {
+          'PARRY KILL': '#ffe84d',
+          'SLINGSHOT KILL': '#2ec99b',
+          'BANK SHOT': '#e9f542',
+          'RECOIL JUMP': '#ff6b35',
+          'AIRBORNE': '#52f2ff',
+          'KINETIC SLASH': '#52f2ff',
+          'DOUBLE KILL': '#ff9e38',
+          'TRIPLE KILL': '#ff5252',
+          'MEGA KILL': '#ff3870',
+        };
+        medals.forEach((m, i) => {
+          const col = medalColors[m] || '#ffcf48';
+          const pts = m === 'PARRY KILL' || m === 'SLINGSHOT KILL' || m === 'TRIPLE KILL' ? 50 : (m === 'RECOIL JUMP' ? 35 : 25);
+          setTimeout(() => {
+            hud.pushMedal(m, pts, col);
+            sfx.medal(m);
+          }, i * 190);
+        });
       }
       break;
     }
@@ -1360,7 +1539,7 @@ function tryUseSpecialist() {
   const fwdDot = dl > 1e-4 ? (dx * _camFwd.x + dy * _camFwd.y + dz * _camFwd.z) / dl : -1;
   if (dl < 1.5 || fwdDot < 0.35) { dx = _camFwd.x; dy = _camFwd.y; dz = _camFwd.z; }
   else { dx /= dl; dy /= dl; dz /= dl; }
-  if (sp.id === 'chakram' || sp.id === 'skull') {
+  if (settings.aimAssist && (sp.id === 'chakram' || sp.id === 'skull')) {
     [dx, dy, dz] = applyAimAssist(city, [_muzzle.x, _muzzle.y, _muzzle.z], [dx, dy, dz], sp.id === 'chakram' ? 'chakram' : 'gun', remotes.values(), myId);
   }
 
@@ -1511,10 +1690,12 @@ function applyWeaponPushback(type, dx, dy, dz, charge = null, scaleOverride = 1)
   const upKick = -dy * imp;
   if (airborne) {
     local.vy = clamp(local.vy + upKick * 0.92, -26, 22);
+    if (upKick > 2.2) local.recoilJumpUntil = gameTime + 1.8;
   } else if (upKick > 3.0) {
     local.vy = Math.max(local.vy, upKick * 0.88);
     local.onGround = false;
     local.sliding = false;
+    local.recoilJumpUntil = gameTime + 1.8;
   }
 
   // Soft ceiling on horizontal recoil speed so stacked impulse cards feel fast & controllable
@@ -1594,7 +1775,9 @@ function tryFire(type, railCharge = null) {
     dx /= dl; dy /= dl; dz /= dl;
   }
   // Subtle direct-fire aim assist (gentle magnetism within a tight cone; skips rockets)
-  [dx, dy, dz] = applyAimAssist(city, [_muzzle.x, _muzzle.y, _muzzle.z], [dx, dy, dz], type, remotes.values(), myId);
+  if (settings.aimAssist) {
+    [dx, dy, dz] = applyAimAssist(city, [_muzzle.x, _muzzle.y, _muzzle.z], [dx, dy, dz], type, remotes.values(), myId);
+  }
 
   const shotId = nextShotId++;
   const col = CHARACTERS[local.char].accent;
@@ -1628,14 +1811,70 @@ function tryFire(type, railCharge = null) {
     shake = Math.max(shake, type === 'rocket' ? 0.16 : 0.09);
   }
 
+  local.lastCombatAt = gameTime;
   send({
     t: 'fire', type, shotId, charge: chargeVal,
     px: _muzzle.x, py: _muzzle.y, pz: _muzzle.z,
     dx, dy, dz,
+    air: !local.onGround && local.y > 0.6,
+    grap: grapple.state === 'pull' || grapple.state === 'cling',
+    rec: gameTime < local.recoilJumpUntil,
   });
 
   // Auto-reload cleanly if magazine just emptied
   if (a && a.mag === 0 && a.res > 0) startReload(type);
+}
+
+// ---------------------------------------------------------------- Kinetic Melee / Rocket Parry [F] & 45° Energy Mirror [T]
+const PARRY_CD = 0.82;
+const MIRROR_CD = 5.5;
+
+function tryMeleeParry() {
+  if (!joined || !local.alive || draftOpen || settingsOpen) return;
+  if (gameTime < local.parryCoolUntil) return;
+  local.parryCoolUntil = gameTime + PARRY_CD;
+  local.lastCombatAt = gameTime;
+
+  camera.getWorldDirection(_camFwd);
+  const px = local.x, py = local.y + 1.32, pz = local.z;
+  viewModel.playMelee(false);
+  sfx.melee();
+  hud.kickCrosshair(1.1);
+  // Crisp forward kinetic lunge burst
+  local.vx += _camFwd.x * 3.4;
+  local.vz += _camFwd.z * 3.4;
+
+  send({
+    t: 'melee',
+    px, py, pz,
+    dx: _camFwd.x, dy: _camFwd.y, dz: _camFwd.z,
+    air: !local.onGround && local.y > 0.6,
+    grap: grapple.state === 'pull' || grapple.state === 'cling',
+    rec: gameTime < local.recoilJumpUntil,
+  });
+}
+
+function tryDeployMirror() {
+  if (!joined || !local.alive || draftOpen || settingsOpen) return;
+  if (gameTime < local.mirrorCoolUntil) return;
+
+  camera.getWorldDirection(_camFwd);
+  const hit = getAimPoint(_aim, false);
+  let mx, my, mz;
+  if (hit.hit && Math.hypot(hit.x - local.x, hit.z - local.z) <= 15 && hit.surface === 'ground') {
+    mx = hit.x; my = hit.y; mz = hit.z;
+  } else {
+    const dist = hit.hit ? clamp(Math.hypot(hit.x - local.x, hit.z - local.z) - 0.9, 2.6, 8.0) : 5.4;
+    mx = clamp(local.x + Math.sin(cam.yaw) * dist, -HALF + 2.2, HALF - 2.2);
+    mz = clamp(local.z + Math.cos(cam.yaw) * dist, -HALF + 2.2, HALF - 2.2);
+    my = floorHeightAt(city, mx, mz, local.y + 1.5, 0.25, 0.55);
+  }
+  // Angle panel at 45° relative to player's view so firing straight down an alley banks bullets 90° around corners!
+  const rotY = cam.yaw + Math.PI / 4;
+  local.mirrorCoolUntil = gameTime + MIRROR_CD;
+  sfx.mirrorDeploy();
+  hud.toast('45° ENERGY MIRROR DEPLOYED (16s)', 'ammo');
+  send({ t: 'mirror', x: mx, y: my, z: mz, rotY });
 }
 
 // ---------------------------------------------------------------- improved kinetic slingshot grapple (buildings, ledges & ground!)
@@ -1771,11 +2010,14 @@ function shakeByDistance(x, y, z, amount) {
 }
 
 const _projTargets = [];
+const _activeMirrors = [];
 
 function updateProjectiles(dt) {
   _projTargets.length = 0;
   for (const r of remotes.values()) if (r.alive) _projTargets.push(r);
   if (joined && local.alive && myId !== null) _projTargets.push(local);
+  _activeMirrors.length = 0;
+  for (const m of mirrors.values()) _activeMirrors.push(m);
 
   for (const [id, p] of projectiles) {
     const speed = Math.hypot(p.vx, p.vy, p.vz) || 1;
@@ -1785,7 +2027,7 @@ function updateProjectiles(dt) {
     let removed = false;
 
     for (let s = 0; s < total; s++) {
-      const ev = advanceProjectile(city, p, sub, _projTargets);
+      const ev = advanceProjectile(city, p, sub, _projTargets, _activeMirrors);
       if (!ev) continue;
       if (ev.kind === 'bounce') {
         if (p.owner === myId || speed > 8) {
@@ -1810,7 +2052,7 @@ function updateProjectiles(dt) {
 let inputSendTimer = 0, inputLastX = startSpawn.x, inputLastY = 0, inputLastZ = startSpawn.z;
 
 function updateLocal(dt) {
-  const active = deployed && local.alive && !draftOpen;
+  const active = deployed && local.alive && !draftOpen && !settingsOpen;
   const typing = isTyping();
   const st = local.stats;
   grapple.cool = Math.max(0, grapple.cool - dt);
@@ -2447,7 +2689,7 @@ const _look = new THREE.Vector3();
 const _aaRes = { strength: 0, onBody: false, tx: 0, ty: 0, tz: 0 };
 
 function findCrosshairAssistTarget(ox, oy, oz, fx, fy, fz) {
-  if (!deployed || !local.alive || draftOpen || remotes.size === 0) return null;
+  if (!settings.aimAssist || !deployed || !local.alive || draftOpen || settingsOpen || remotes.size === 0) return null;
   const maxCone = 6.2 * (Math.PI / 180);
   const cosMax = Math.cos(maxCone);
   let bestAng = maxCone;
@@ -2578,8 +2820,8 @@ function updateCamera(dt) {
     if (_camPos.y < 0.32) _camPos.y = 0.32;
   }
 
-  // Dynamic athletic FOV (widens smoothly on sprint, slide, wall-run, and rigid grapple!)
-  const baseFov = intro ? 64 : (fpsMode ? 78 : 68);
+  // Dynamic athletic FOV (honors user's Base FOV slider + athletic speed boost!)
+  const baseFov = intro ? 64 : (fpsMode ? settings.fov : Math.max(62, settings.fov - 10));
   const speedBoost = !intro && local.alive ? (
     grapple.state === 'pull' ? 11 :
       wallRun.active ? 9 :
@@ -2655,9 +2897,15 @@ function updateHud() {
           : (gameTime < local.doubleJumpMsgUntil ? 'DOUBLE JUMP' : ''))));
   hud.setMoveTelemetry(Math.hypot(local.vx, local.vz), moveState);
 
+  hud.setTacticalCooldowns(
+    clamp(1 - (local.parryCoolUntil - gameTime) / PARRY_CD, 0, 1),
+    Math.max(0, local.parryCoolUntil - gameTime),
+    clamp(1 - (local.mirrorCoolUntil - gameTime) / MIRROR_CD, 0, 1),
+    Math.max(0, local.mirrorCoolUntil - gameTime)
+  );
   hud.updateWorldPings(effects.pings, camera, local, _projTmp);
   hud.updateHillWaypoint(activeHill, camera, local, _projTmp, myId);
-  hud.drawMinimap(city, local, remotes, drops, effects.pings, specPads, activeHill, myId);
+  hud.drawMinimap(city, local, remotes, drops, effects.pings, specPads, activeHill, myId, mirrors);
   hud.setSpecialist(local.spec, local.specEnergy, local.specActive);
   const specAccent = local.specActive && local.spec ? SPEC_MAP.get(local.spec)?.accent : null;
   hud.setCrosshairStyle(local.specActive ? 'spec' : local.primary, specAccent);
@@ -2679,11 +2927,22 @@ renderer.setAnimationLoop(() => {
   updateProjectiles(dt);
 
   // Specialist weapons / guns auto-fire while held (except Railgun which charges & fires on release)
-  if (fireGunHeld || keys.has('KeyF')) {
+  if (fireGunHeld) {
     if (local.specActive && local.spec) tryUseSpecialist();
     else if (local.primary !== 'rail') tryFire(local.primary);
   }
   if (fireRocketHeld || keys.has('KeyG')) tryFire('rocket');
+
+  // Dynamic Combat Soundtrack intensity: ramps up during KOTH contests, streaks, specialists & gunfights!
+  if (deployed) {
+    let inten = 0.22;
+    if (gameTime - local.lastCombatAt < 4.5) inten = Math.max(inten, 0.52);
+    if (activeHill && (activeHill.contested || activeHill.ownerId === myId)) inten = Math.max(inten, activeHill.contested ? 0.92 : 0.62);
+    if (local.streak >= 2) inten = Math.max(inten, 0.85);
+    if (local.specActive) inten = Math.max(inten, 0.90);
+    if (!local.alive || draftOpen) inten = 0.14;
+    sfx.setMusicIntensity(inten);
+  }
 
   updateCamera(dt);
   updateCity(dt, gameTime, camera.position, { sun, hemi, skyFill, fog: scene.fog });
@@ -2717,8 +2976,9 @@ updateCamera(0.016);
 
 // Debug / inspection hook
 window.__neon = {
-  local, cam, grapple, wallRun, remotes, projectiles, drops, specPads, city, hud, selectChar, selectPrimary,
-  toggleSpecialist, tryUseSpecialist, startReload, tryWorldPing, effects, camera, scene, renderer, pathTracer,
+  local, cam, grapple, wallRun, remotes, projectiles, drops, mirrors, specPads, city, hud, selectChar, selectPrimary,
+  toggleSpecialist, tryUseSpecialist, startReload, tryWorldPing, tryMeleeParry, tryDeployMirror,
+  effects, camera, scene, renderer, pathTracer, settings, openSettings, closeSettings,
   tryGrapple, tryFire, getAimPoint, raycastCity, solidAt, CAM, sfx, CARDS, setLocalCards, openDraft, closeDraft, viewModel,
   getHill: () => activeHill,
 };

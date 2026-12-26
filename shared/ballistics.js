@@ -345,9 +345,9 @@ export function projHitsPlayer(p, px, py, pz) {
   return null;
 }
 
-// Deepest face of the building the projectile centre is currently inside
+// Deepest face of the building/cover/deflector/mirror the projectile centre is currently inside
 // (padded by the projectile radius). Returns { nx, ny, nz, depth } or null.
-function buildingHit(city, p, r) {
+function buildingHit(city, p, r, mirrors = null) {
   for (const b of city.buildings) {
     const minX = b.x - b.w / 2 - r, maxX = b.x + b.w / 2 + r;
     const minZ = b.z - b.d / 2 - r, maxZ = b.z + b.d / 2 + r;
@@ -385,6 +385,18 @@ function buildingHit(city, p, r) {
       const n0x = -df.sin, n0z = df.cos;
       const sgn = (p.vx * n0x + p.vz * n0z) <= 0 ? 1 : -1;
       return { nx: n0x * sgn, ny: 0, nz: n0z * sgn, depth: Math.max(0.01, ht - lz * sgn), deflector: true };
+    }
+  }
+  if (mirrors && mirrors.length > 0) {
+    for (const m of mirrors) {
+      if (p.y < m.y - r || p.y > m.y + m.h + r) continue;
+      const lx = (p.x - m.x) * m.cos + (p.z - m.z) * m.sin;
+      const lz = -(p.x - m.x) * m.sin + (p.z - m.z) * m.cos;
+      const hw = m.w / 2 + r, ht = (m.thick || 0.44) / 2 + r;
+      if (Math.abs(lx) >= hw || Math.abs(lz) >= ht) continue;
+      const n0x = -m.sin, n0z = m.cos;
+      const sgn = (p.vx * n0x + p.vz * n0z) <= 0 ? 1 : -1;
+      return { nx: n0x * sgn, ny: 0, nz: n0z * sgn, depth: Math.max(0.01, ht - lz * sgn), deflector: true, mirror: true, mirrorId: m.id };
     }
   }
   if (city.decks) {
@@ -579,13 +591,14 @@ export function steerRicochet(city, p, nx, ny, nz, targets, surface = 'building'
   return true;
 }
 
-// Advance one substep of `dt` and resolve world collisions (buildings + ground).
+// Advance one substep of `dt` and resolve world collisions (buildings + mirrors + ground).
 // Optional `targets` enables subtle ricochet steering toward the nearest visible enemy.
+// Optional `mirrors` adds deployable holographic 45° energy reflectors!
 // Sets p.dead = true when the projectile is finished. Returns:
 //   null                                  → still flying, no impact
 //   { kind: 'bounce', surface, x, y, z, nx, ny, nz, steered } → ricocheted, still flying
 //   { kind: 'building' | 'ground' | 'expire', x, y, z } → dead
-export function advanceProjectile(city, p, dt, targets = null) {
+export function advanceProjectile(city, p, dt, targets = null, mirrors = null) {
   const w = WEAPONS[p.type];
   if (!stepProjectile(p, dt)) {
     p.dead = true;
@@ -594,18 +607,18 @@ export function advanceProjectile(city, p, dt, targets = null) {
   const r = w.radius;
   const maxB = p.maxBounces ?? w.bounces;
 
-  // --- buildings (walls + roofs)
-  const b = buildingHit(city, p, r);
+  // --- buildings, deflectors & deployable energy mirrors (walls + roofs)
+  const b = buildingHit(city, p, r, mirrors);
   if (b) {
     p.x += b.nx * (b.depth + 0.002);
     p.y += b.ny * (b.depth + 0.002);
     p.z += b.nz * (b.depth + 0.002);
     if (p.bounces < maxB) {
-      // 45° steel deflector panels reflect bullets cleanly with high-energy spark conservation!
-      const surface = b.deflector ? 'deflector' : 'building';
-      reflect(p, b.nx, b.ny, b.nz, b.deflector ? Math.max(w.restitution, 0.98) : w.restitution);
+      // 45° steel deflectors & deployable energy mirrors conserve velocity cleanly!
+      const surface = b.mirror ? 'mirror' : (b.deflector ? 'deflector' : 'building');
+      reflect(p, b.nx, b.ny, b.nz, (b.deflector || b.mirror) ? Math.max(w.restitution, 0.99) : w.restitution);
       p.bounces++;
-      const steered = targets ? steerRicochet(city, p, b.nx, b.ny, b.nz, targets, surface) : false;
+      const steered = targets ? steerRicochet(city, p, b.nx, b.ny, b.nz, targets, b.mirror ? 'deflector' : surface) : false;
       return { kind: 'bounce', surface, x: p.x, y: p.y, z: p.z, nx: b.nx, ny: b.ny, nz: b.nz, steered };
     }
     p.dead = true;

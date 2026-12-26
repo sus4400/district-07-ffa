@@ -925,6 +925,137 @@
   }
   @keyframes cflashpop { 0% { opacity: 0.95; transform: scale(0.96); } 100% { opacity: 0; transform: scale(1.26); } }
 
+  /* Style Kill Medals & Announcer Stack */
+  #medalStack {
+    position: fixed; left: 50%; top: 132px; transform: translateX(-50%);
+    z-index: 17; pointer-events: none;
+    display: flex; flex-direction: column; align-items: center; gap: 5px;
+  }
+  .medal-badge {
+    display: inline-flex; align-items: center; gap: 9px;
+    padding: 5px 16px;
+    background: var(--ink-deep); border: 2px solid var(--ink); border-left: 5px solid var(--mc, var(--lime));
+    box-shadow: 4px 4px 0 rgba(10, 12, 16, 0.85);
+    transform: skewX(-10deg);
+    animation: medalslam 0.22s cubic-bezier(0.18, 0.89, 0.32, 1.28);
+    transition: opacity 0.35s ease-out, transform 0.35s ease-out;
+  }
+  .medal-badge.out { opacity: 0; transform: skewX(-10deg) translateY(-10px) scale(0.94); }
+  .medal-badge .mb-title {
+    font-family: var(--display); font-style: italic; font-size: 20px; font-weight: 900;
+    letter-spacing: 1.8px; color: var(--mc, var(--lime)); line-height: 1;
+    text-shadow: 2px 2px 0 #080a0e;
+  }
+  .medal-badge .mb-pts {
+    font-family: var(--mono); font-size: 10px; font-weight: 700; letter-spacing: 0.8px;
+    padding: 2px 6px; background: var(--mc, var(--lime)); color: var(--ink);
+  }
+  @keyframes medalslam {
+    0% { opacity: 0; transform: skewX(-10deg) scale(1.45) translateY(-8px); }
+    100% { opacity: 1; transform: skewX(-10deg) scale(1) translateY(0); }
+  }
+  .feed-item .mtag {
+    display: inline-block; font-family: var(--mono); font-size: 8.5px; font-weight: 700;
+    padding: 1px 4px; margin-left: 4px; background: #262e3d; color: var(--lime);
+    border: 1px solid rgba(233, 245, 66, 0.45);
+  }
+
+  /* Compact Tactical Ability Pills (Parry [F] & 45° Energy Mirror [T]) */
+  #vitals .tactRow {
+    margin-top: 5px; display: flex; gap: 5px;
+  }
+  .tpill {
+    flex: 1; position: relative; overflow: hidden;
+    padding: 3px 7px 4px;
+    font-family: var(--mono); font-size: 9px; font-weight: 700; letter-spacing: 0.7px;
+    color: var(--paper); background: var(--ink-deep);
+    border: 1.5px solid var(--ink); border-left: 3px solid #52f2ff;
+    box-shadow: 2px 2px 0 rgba(10, 12, 16, 0.7);
+    display: flex; justify-content: space-between; align-items: center; gap: 4px;
+  }
+  .tpill b { color: #52f2ff; }
+  .tpill.parry { border-left-color: #ffe84d; }
+  .tpill.parry b { color: #ffe84d; }
+  .tpill.cool { opacity: 0.62; }
+  .tpill .tbar {
+    position: absolute; left: 0; bottom: 0; height: 2px; width: 100%;
+    background: #52f2ff; transition: width 0.08s linear;
+  }
+  .tpill.parry .tbar { background: #ffe84d; }
+
+  /* Quick Settings Drawer (saved in localStorage) */
+  #settingsModal {
+    position: fixed; inset: 0; z-index: 44; display: none;
+    align-items: center; justify-content: flex-start; padding: 18px;
+    background: rgba(10, 12, 17, 0.62);
+  }
+  #settingsModal.open { display: flex; }
+  #settingsModal .sdrawer {
+    width: min(370px, 92vw);
+    background: #12151d; border: 3px solid var(--ink);
+    box-shadow: 10px 10px 0 rgba(0, 0, 0, 0.78);
+    color: var(--paper); overflow: hidden;
+  }
+  #settingsModal .sstripe {
+    height: 7px;
+    background: repeating-linear-gradient(-45deg, #52f2ff 0 12px, var(--ink) 12px 24px);
+    border-bottom: 2px solid var(--ink);
+  }
+  #settingsModal .sbody { padding: 16px 18px 16px; }
+  #settingsModal .shead {
+    display: flex; justify-content: space-between; align-items: center;
+    padding-bottom: 10px; border-bottom: 2px solid var(--line);
+  }
+  #settingsModal h3 {
+    font-family: var(--display); font-style: italic; font-size: 26px; font-weight: 900;
+    letter-spacing: 1.4px; color: var(--paper); line-height: 1;
+  }
+  #settingsModal .srow {
+    margin-top: 12px; display: flex; flex-direction: column; gap: 5px;
+  }
+  #settingsModal .srow-top {
+    display: flex; justify-content: space-between; align-items: center;
+    font-family: var(--mono); font-size: 10.5px; font-weight: 700; letter-spacing: 0.9px;
+    color: var(--muted);
+  }
+  #settingsModal .srow-top b { color: var(--lime); }
+  #settingsModal input[type="range"] {
+    width: 100%; accent-color: var(--lime); cursor: pointer;
+  }
+  #settingsModal .sseg {
+    display: flex; gap: 5px;
+  }
+  #settingsModal .sseg button {
+    flex: 1; padding: 6px 8px; cursor: pointer;
+    font-family: var(--mono); font-size: 10px; font-weight: 700; letter-spacing: 0.8px;
+    background: #1b202b; color: var(--muted); border: 1.5px solid var(--line);
+  }
+  #settingsModal .sseg button.on {
+    background: var(--lime); color: var(--ink); border-color: var(--ink);
+  }
+  #settingsModal .sfoot {
+    margin-top: 16px; padding-top: 12px; border-top: 2px solid var(--line);
+    display: flex; justify-content: space-between; gap: 8px;
+  }
+  #settingsModal .sbtn {
+    padding: 7px 13px; cursor: pointer;
+    font-family: var(--mono); font-size: 10px; font-weight: 700; letter-spacing: 1px;
+    background: #1d222e; color: var(--paper); border: 2px solid var(--ink);
+    box-shadow: 3px 3px 0 #07090d;
+  }
+  #settingsModal .sbtn.primary {
+    font-family: var(--display); font-style: italic; font-size: 16px; letter-spacing: 1.4px;
+    padding: 5px 18px; background: var(--lime); color: var(--ink);
+  }
+  #bgmBtn, #setBtn {
+    font-family: var(--mono); font-size: 9px; font-weight: 700; letter-spacing: 0.7px;
+    padding: 3px 7px; cursor: pointer;
+    background: var(--ink-soft); color: var(--muted);
+    border: 1.5px solid var(--ink); box-shadow: 2px 2px 0 rgba(10, 12, 16, 0.72);
+  }
+  #bgmBtn.on { background: #162426; color: #52f2ff; border-color: #52f2ff; }
+  #setBtn:hover, #setBtn.on { background: var(--paper); color: var(--ink); }
+
   #draft .dfoot {
     margin-top: 16px; padding-top: 12px; border-top: 2px solid var(--line);
     display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
@@ -968,14 +1099,17 @@
     <button id="btn2" class="cbtn" data-char="2" style="--op:#f59e24"><span class="dot"></span>NOVA</button>
     <button id="btn3" class="cbtn" data-char="3" style="--op:#22d38a"><span class="dot"></span>REI</button>
     <button id="ptBtn" class="on" title="Cycle Path Tracing &amp; Ray Reconstruction (P)">PT+RR: ON [P]</button>
+    <button id="bgmBtn" class="on" title="Toggle Dynamic Combat Music (N)">BGM</button>
+    <button id="setBtn" title="Quick Settings Drawer (O)">⚙ [O]</button>
   </div>
   <div id="helpBox" class="help">
     <b>CLICK</b> lock aim · <b>ESC</b> cursor<br/>
     <b>WASD</b> move · <b>SHIFT</b> sprint · <b>CTRL</b> slide · <b>SPACE</b> jump / double / wall-jump<br/>
-    <b>HOLD E</b> rigid grapple (walls &amp; ground) · <b>Z / MMB</b> map ping<br/>
+    <b>HOLD E</b> slingshot grapple · <b>F</b> kinetic melee / parry bullets &amp; rockets<br/>
+    <b>T</b> deploy 45° energy mirror · <b>Z / MMB</b> map ping<br/>
     <b>1–4 / Q</b> guns · <b>HOLD LMB (RAIL)</b> charge · <b>R</b> reload · <b>RMB / G</b> rocket<br/>
     <b>MAP PADS</b> BO3/BO4 Zombies Specialists · <b>X</b> toggle Specialist<br/>
-    <b>C</b> shard card deck · <b>P</b> Path Tracing + Ray Reconstruction · <b>V</b> FPS/TPS · <b>M</b> mute
+    <b>C</b> shard cards · <b>P</b> Path Tracing · <b>O</b> settings · <b>N</b> music · <b>M</b> SFX · <b>V</b> FPS/TPS
   </div>
 </div>
 
@@ -1000,6 +1134,7 @@
 </div>
 <div id="hillWp"><div class="hw-pill"><b>ZONE</b> <span id="hillDist">0m</span></div><div class="hw-dia"></div></div>
 <div id="arenaBanner"><div class="ab-top">ARENA MUTATOR ACTIVE</div><div class="ab-name" id="abName"></div><div class="ab-sub" id="abSub"></div></div>
+<div id="medalStack"></div>
 <div id="shardLayer"></div>
 
 <div id="pingLayer"></div>
@@ -1018,6 +1153,10 @@
   <div class="vlabel"><span class="hp-tag">HP</span><span id="hpNum">100</span></div>
   <div class="hpbar"><div id="hpFill"></div></div>
   <div class="grapple" id="grappleTag">GRAPPLE <b>E</b> · AIM AT SURFACE</div>
+  <div class="tactRow">
+    <div class="tpill parry" id="parryPill"><span>PARRY <b>F</b></span><span id="parryLbl">RDY</span><span class="tbar" id="parryBar"></span></div>
+    <div class="tpill" id="mirrorPill"><span>MIRROR <b>T</b></span><span id="mirrorLbl">RDY</span><span class="tbar" id="mirrorBar"></span></div>
+  </div>
   <div class="stats">
     <span>K <span id="statK">0</span></span>
     <span>D <span id="statD">0</span></span>
@@ -1154,10 +1293,53 @@
       <div class="dfoot">
         <div class="dactions">
           <button id="rerollBtn" class="dbtn">REROLL [R]</button>
-          <button id="browseAllBtn" class="dbtn">ALL 18 CARDS</button>
+          <button id="browseAllBtn" class="dbtn">ALL 24 CARDS</button>
         </div>
         <div class="dhint"><b>1–3</b> snap personal · <b>4</b> shatter arena · <b>ESC</b> back</div>
         <button id="playDraftBtn" class="dbtn primary">DROP IN ▸</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="settingsModal">
+  <div class="sdrawer">
+    <div class="sstripe"></div>
+    <div class="sbody">
+      <div class="shead">
+        <h3>QUICK SETTINGS</h3>
+        <button id="setCloseBtn" class="sbtn">ESC</button>
+      </div>
+      <div class="srow">
+        <div class="srow-top"><span>MOUSE SENSITIVITY</span><b id="setSensVal">1.00×</b></div>
+        <input id="setSens" type="range" min="0.3" max="2.5" step="0.05" value="1.0" />
+      </div>
+      <div class="srow">
+        <div class="srow-top"><span>BASE FOV</span><b id="setFovVal">78°</b></div>
+        <input id="setFov" type="range" min="65" max="105" step="1" value="78" />
+      </div>
+      <div class="srow">
+        <div class="srow-top"><span>COMBAT MUSIC VOLUME</span><b id="setBgmVolVal">42%</b></div>
+        <input id="setBgmVol" type="range" min="0" max="100" step="2" value="42" />
+      </div>
+      <div class="srow">
+        <div class="srow-top"><span>SUBTLE AIM ASSIST</span><b id="setAaVal">ON</b></div>
+        <div class="sseg">
+          <button id="setAaOn" class="on">ON</button>
+          <button id="setAaOff">OFF</button>
+        </div>
+      </div>
+      <div class="srow">
+        <div class="srow-top"><span>DEFAULT PATH TRACING</span><b id="setPtVal">ON</b></div>
+        <div class="sseg">
+          <button id="setPtOn" class="on">ON</button>
+          <button id="setPtSplit">SPLIT</button>
+          <button id="setPtOff">OFF</button>
+        </div>
+      </div>
+      <div class="sfoot">
+        <button id="setResetBtn" class="sbtn">RESET</button>
+        <button id="setDoneBtn" class="sbtn primary">DONE ▸</button>
       </div>
     </div>
   </div>

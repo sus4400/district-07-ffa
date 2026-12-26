@@ -243,6 +243,43 @@ export class Effects {
     this.hillGroup.add(this.hillRing, this.hillWall, this.hillBeam, this.hillSweep);
     this.scene.add(this.hillGroup);
     this._hillPhase = 0;
+
+    // ---- 9. Deployable 45° Holographic Energy Mirrors (shared texture & geometries, zero leaks) ----
+    this.mirrors = new Map();
+    this.mirrorTex = (() => {
+      const c = document.createElement('canvas');
+      c.width = 256; c.height = 256;
+      const g = c.getContext('2d');
+      g.fillStyle = 'rgba(26, 232, 255, 0.24)';
+      g.fillRect(0, 0, 256, 256);
+      // Diagonal holographic scan-grid
+      g.strokeStyle = 'rgba(130, 248, 255, 0.35)';
+      g.lineWidth = 2;
+      for (let i = -256; i < 512; i += 22) {
+        g.beginPath(); g.moveTo(i, 0); g.lineTo(i + 256, 256); g.stroke();
+        g.beginPath(); g.moveTo(i, 256); g.lineTo(i + 256, 0); g.stroke();
+      }
+      // Crisp acid-lime ricochet chevron arrows in center
+      g.strokeStyle = '#e9f542';
+      g.lineWidth = 10;
+      g.lineCap = 'round';
+      g.lineJoin = 'round';
+      for (const oy of [88, 168]) {
+        g.beginPath(); g.moveTo(58, oy + 26); g.lineTo(128, oy - 16); g.lineTo(198, oy + 26); g.stroke();
+      }
+      // Glowing border frame
+      g.strokeStyle = '#7cf8ff';
+      g.lineWidth = 12;
+      g.strokeRect(6, 6, 244, 244);
+      const t = new THREE.CanvasTexture(c);
+      t.colorSpace = THREE.SRGBColorSpace;
+      return t;
+    })();
+    this.geo.mirrorPane = new THREE.BoxGeometry(1, 1, 0.08);
+    this.geo.mirrorBase = new THREE.BoxGeometry(1, 0.16, 0.44);
+    this.geo.mirrorPost = new THREE.BoxGeometry(0.11, 1, 0.14);
+    this.sharedMat.mirrorBase = new THREE.MeshStandardMaterial({ color: 0x222933, roughness: 0.42, metalness: 0.72 });
+    this.sharedMat.mirrorTrim = new THREE.MeshBasicMaterial({ color: 0x52f2ff });
   }
 
   syncHill(hill, myId) {
@@ -598,11 +635,12 @@ export class Effects {
       this.flash(x, y, z, 0xffe4b5, 1.0, 0.12, 0.1);
       this.orientedRing(x, y, z, nx || 0, ny || 1, nz || 0, 0xff5964, 0.95, 0.2);
     } else if (kind === 'bounce') {
-      const isDefl = surface === 'deflector';
-      const sc = isDefl ? '#e9f542' : (colorHex || '#ffd068');
-      this.burst(x, y, z, sc, isDefl ? 16 : 9, isDefl ? 11.5 : 7.8, isDefl ? 0.42 : 0.3, 0.15, 11, nx, ny, nz);
-      this.flash(x, y, z, isDefl ? 0xf6ff7a : 0xffe4a0, isDefl ? 1.15 : 0.58, 0.08, 0.09);
-      this.orientedRing(x, y, z, nx, ny, nz, isDefl ? 0xe9f542 : 0xffd275, isDefl ? 1.35 : 0.62, isDefl ? 0.28 : 0.18);
+      const isMirror = surface === 'mirror';
+      const isDefl = surface === 'deflector' || isMirror;
+      const sc = isMirror ? '#52f2ff' : (isDefl ? '#e9f542' : (colorHex || '#ffd068'));
+      this.burst(x, y, z, sc, isDefl ? 18 : 9, isDefl ? 12.0 : 7.8, isDefl ? 0.44 : 0.3, 0.15, 11, nx, ny, nz);
+      this.flash(x, y, z, isMirror ? 0x8cfaff : (isDefl ? 0xf6ff7a : 0xffe4a0), isDefl ? 1.2 : 0.58, 0.08, 0.09);
+      this.orientedRing(x, y, z, nx, ny, nz, isMirror ? 0x52f2ff : (isDefl ? 0xe9f542 : 0xffd275), isDefl ? 1.45 : 0.62, isDefl ? 0.28 : 0.18);
     } else {
       this.puff(x, y, z, 0xbab3a8, 0.35, 1.15, 0.3, 0.38, 0.6);
       this.burst(x, y, z, 0xffcb74, 9, 6.8, 0.34, 0.14, 11, nx, ny, nz);
@@ -784,6 +822,74 @@ export class Effects {
     this.burst(x1, y1, z1, '#4ce098', 8, 6.8, 0.3, 0.15, 5);
   }
 
+  // ---------- Deployable 45° Holographic Energy Mirrors ----------
+  addMirror(m) {
+    if (!m || this.mirrors.has(m.id)) return;
+    const g = new THREE.Group();
+    const w = m.w || 3.8, h = m.h || 3.4;
+    const paneMat = new THREE.MeshBasicMaterial({
+      map: this.mirrorTex, color: 0x70f6ff, transparent: true, opacity: 0.72,
+      blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false,
+    });
+    const pane = new THREE.Mesh(this.geo.mirrorPane, paneMat);
+    pane.scale.set(w, h, 1);
+    pane.position.y = h / 2 + 0.08;
+    const base = new THREE.Mesh(this.geo.mirrorBase, this.sharedMat.mirrorBase);
+    base.scale.set(w + 0.16, 1, 1);
+    base.position.y = 0.08;
+    const postL = new THREE.Mesh(this.geo.mirrorPost, this.sharedMat.mirrorBase);
+    postL.scale.set(1, h + 0.1, 1);
+    postL.position.set(-w / 2, h / 2 + 0.05, 0);
+    const postR = new THREE.Mesh(this.geo.mirrorPost, this.sharedMat.mirrorBase);
+    postR.scale.set(1, h + 0.1, 1);
+    postR.position.set(w / 2, h / 2 + 0.05, 0);
+    const topBar = new THREE.Mesh(this.geo.mirrorBase, this.sharedMat.mirrorTrim);
+    topBar.scale.set(w + 0.1, 0.45, 0.26);
+    topBar.position.y = h + 0.1;
+    g.add(base, postL, postR, topBar, pane);
+    g.position.set(m.x, m.y || 0, m.z);
+    g.rotation.y = m.rotY || 0;
+    this.scene.add(g);
+    this.orientedRing(m.x, (m.y || 0) + 0.1, m.z, 0, 1, 0, 0x52f2ff, 2.8, 0.34);
+    this.burst(m.x, (m.y || 0) + 1.2, m.z, '#52f2ff', 14, 7.5, 0.36, 0.16, 4);
+    this.mirrors.set(m.id, { group: g, paneMat, life: m.life || 16, phase: 0 });
+  }
+
+  removeMirror(id) {
+    const it = this.mirrors.get(id);
+    if (!it) return;
+    this.burst(it.group.position.x, it.group.position.y + 1.4, it.group.position.z, '#52f2ff', 10, 6.5, 0.32, 0.14, 5);
+    this.scene.remove(it.group);
+    it.paneMat.dispose();
+    this.mirrors.delete(id);
+  }
+
+  clearMirrors() {
+    for (const id of [...this.mirrors.keys()]) this.removeMirror(id);
+  }
+
+  // ---------- Kinetic Melee Slash & Rocket/Bullet Parry VFX ----------
+  meleeSlash(x, y, z, dx, dy, dz, parried = false) {
+    const sx = x + dx * 1.15, sy = y + dy * 1.15, sz = z + dz * 1.15;
+    const col = parried ? 0xffe84d : 0x52f2ff;
+    this.orientedRing(sx, sy, sz, dx, dy, dz, col, parried ? 2.6 : 1.55, parried ? 0.28 : 0.18);
+    // Diagonal luminous kinetic blade swipe beam
+    const rx = -dz, rz = dx;
+    const rl = Math.hypot(rx, rz) || 1;
+    const tx = rx / rl, tz = rz / rl;
+    this.laserBeam(
+      sx - tx * 1.05, sy + 0.55, sz - tz * 1.05,
+      sx + tx * 1.05, sy - 0.55, sz + tz * 1.05,
+      parried ? 0xffffff : 0x62f5ff, parried ? 0.11 : 0.065, 0.16, 0.94
+    );
+    this.burst(sx, sy, sz, parried ? '#ffe84d' : '#52f2ff', parried ? 22 : 10, parried ? 13 : 8, 0.32, 0.16, 5, dx, dy, dz);
+    if (parried) {
+      this.flash(sx, sy, sz, 0xfff59d, 2.6, 5.5, 0.22);
+      this.lightningBolt(x, y, z, sx + dx * 1.8, sy + dy * 1.8, sz + dz * 1.8, 0xffe84d, 0.36, 0.22);
+      this._pulseLight(sx, sy, sz, 0xffe84d, 38, 0.25);
+    }
+  }
+
   // ---------- 3D Tactical World Ping Beacons (bounded pool) ----------
   addPing(x, y, z, colorHex, pkind = 'loc', byName = '') {
     if (this.pings.length >= MAX_PINGS) {
@@ -905,6 +1011,13 @@ export class Effects {
       this.hillSweep.position.y = 0.14 + this._hillPhase * 3.2;
       this.hillSweepMat.opacity = 0.52 * (1 - this._hillPhase);
       this.hillWallMat.opacity = 0.14 + Math.sin(this._hillPhase * Math.PI * 2) * 0.04;
+    }
+
+    for (const mr of this.mirrors.values()) {
+      mr.phase += d * 5.2;
+      mr.life = Math.max(0, mr.life - d);
+      const fade = mr.life < 2.2 ? (0.35 + 0.65 * Math.abs(Math.sin(mr.phase * 2.5))) : 1;
+      mr.paneMat.opacity = (0.58 + Math.sin(mr.phase) * 0.12) * fade;
     }
 
     for (let i = this.pings.length - 1; i >= 0; i--) {

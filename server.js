@@ -70,11 +70,19 @@ const wss = new WebSocketServer({ server, perMessageDeflate: false, maxPayload: 
 const players = new Map();     // id -> player
 const projectiles = new Map(); // shotId -> projectile
 const drops = new Map();       // dropId -> { id, kind: 'health'|'ammo', x, y, z, expiresAt }
+const mirrors = new Map();     // mirrorId -> { id, owner, x, y, z, w, h, thick, rotY, cos, sin, expiresAt }
 const specPads = generateSpecialistPads(city, Math.random); // 4 randomized BO3/BO4 Zombies Specialist pedestals
 let activeArenaCard = null;    // global FragPunk Arena Mutator card affecting ALL players!
-let nextPlayerId = 1, nextShotId = 1, nextDropId = 1;
+let nextPlayerId = 1, nextShotId = 1, nextDropId = 1, nextMirrorId = 1;
 const DROP_LIFE = 28;          // seconds before an uncollected kill drop disappears
 const DROP_PICKUP_R = 2.1;     // m — pickup collection radius
+const MIRROR_LIFE = 16;        // seconds a deployed 45° Energy Mirror stays active
+const MIRROR_COOLDOWN = 5.0;   // seconds between mirror deployments (server-enforced leniently)
+const MIRROR_MAX_PER_PLAYER = 2;
+const MELEE_COOLDOWN = 0.72;   // seconds between kinetic melee / parry slashes
+const MELEE_DAMAGE = 45;
+const MELEE_RANGE = 3.5;
+const PARRY_RANGE = 4.5;
 
 // Moving Control Zone (King of the Hill) authoritative state
 const HILL_DURATION = 42;      // seconds per hill before rotating
@@ -158,6 +166,16 @@ function pubDrop(d) {
   return { id: d.id, kind: d.kind, x: d.x, y: d.y, z: d.z };
 }
 
+function pubMirror(m) {
+  return {
+    id: m.id, owner: m.owner,
+    x: +m.x.toFixed(3), y: +m.y.toFixed(3), z: +m.z.toFixed(3),
+    w: m.w, h: m.h, thick: m.thick,
+    rotY: +m.rotY.toFixed(4), cos: +m.cos.toFixed(5), sin: +m.sin.toFixed(5),
+    life: Math.max(0.1, +(m.expiresAt - now()).toFixed(1)),
+  };
+}
+
 function spawnKillDrop(x, y, z) {
   const kind = Math.random() < 0.5 ? 'health' : 'ammo';
   const d = { id: nextDropId++, kind, x, y: Math.max(0, y), z, expiresAt: now() + DROP_LIFE };
@@ -221,11 +239,16 @@ function areaBoom(id, p, directId = null) {
   broadcast({ t: 'boom', id, x: p.x, y: p.y, z: p.z, by: p.owner, weapon: p.type, radius: rad, hits });
   for (const h of hits) {
     const victim = players.get(h.id);
-    if (victim) applyDamage(victim, h.dmg, p.owner, p.type, false, p.x, p.z);
+    if (victim) applyDamage(victim, h.dmg, p.owner, p.type, false, p.x, p.z, {
+      parried: !!p.parried,
+      air: !!p.shotAir,
+      slingshot: !!p.shotGrap,
+      recoilJump: !!p.shotRecoil,
+    });
   }
 }
 
-function applyDamage(target, dmg, killerId, weaponType, bounced = false, srcX = null, srcZ = null) {
+function applyDamage(target, dmg, killerId, weaponType, bounced = false, srcX = null, srcZ = null, styleMeta = null) {
   if (!target.alive || dmg <= 0) return;
   const finalDmg = Math.max(1, Math.round(dmg * (target.stats?.damageTakenMult || 1)));
   target.hp -= finalDmg;
@@ -246,11 +269,38 @@ function applyDamage(target, dmg, killerId, weaponType, bounced = false, srcX = 
     target.grap = null;
     target.spec = null;
     target.specEnergy = 0;
+    target.streak = 0;
+    target.multiKill = 0;
     target.deaths++;
     target.respawnAt = now() + RESPAWN_DELAY;
+    const medals = [];
+    let stylePts = 0;
+    let streak = 0;
     if (killer && killer.id !== target.id) {
+      const t = now();
       killer.kills++;
-      killer.score += 100;
+      killer.streak = (killer.streak || 0) + 1;
+      streak = killer.streak;
+      if (t - (killer.lastKillAt || 0) <= 4.5) killer.multiKill = (killer.multiKill || 1) + 1;
+      else killer.multiKill = 1;
+      killer.lastKillAt = t;
+
+      if (styleMeta?.parried) { medals.push('PARRY KILL'); stylePts += 50; }
+      if (bounced && !styleMeta?.parried) { medals.push('BANK SHOT'); stylePts += 25; }
+      if (weaponType === 'melee') { medals.push('KINETIC SLASH'); stylePts += 25; }
+      if (styleMeta?.slingshot || killer.grap) { medals.push('SLINGSHOT KILL'); stylePts += 50; }
+      else if (styleMeta?.recoilJump) { medals.push('RECOIL JUMP'); stylePts += 35; }
+      else if (styleMeta?.air || killer.y > 1.4) { medals.push('AIRBORNE'); stylePts += 25; }
+
+      if (killer.multiKill === 2) { medals.push('DOUBLE KILL'); stylePts += 25; }
+      else if (killer.multiKill === 3) { medals.push('TRIPLE KILL'); stylePts += 50; }
+      else if (killer.multiKill >= 4) { medals.push('MEGA KILL'); stylePts += 75; }
+
+      if (streak === 3) { medals.push('3X STREAK'); stylePts += 30; }
+      else if (streak === 5) { medals.push('RAMPAGE 5X'); stylePts += 60; }
+      else if (streak >= 7 && streak % 2 === 1) { medals.push(`UNSTOPPABLE ${streak}X`); stylePts += 75; }
+
+      killer.score += 100 + stylePts;
       if (killer.alive && killer.stats.healOnKill > 0) {
         killer.hp = Math.min(killer.maxHp, killer.hp + killer.stats.healOnKill);
       }
@@ -261,6 +311,9 @@ function applyDamage(target, dmg, killerId, weaponType, bounced = false, srcX = 
       killerName: killer ? killer.name : null,
       victim: target.id, victimName: target.name,
       weapon: weaponType,
+      medals,
+      stylePts,
+      streak,
     });
     // Drop either a Health Pack or Ammo Crate at the eliminated player's position
     spawnKillDrop(target.x, target.y, target.z);
@@ -284,6 +337,11 @@ wss.on('connection', (ws, req) => {
     lastShot: 0, nextShot: 1,
     lastFire: { gun: 0, shotgun: 0, smg: 0, rail: 0, rocket: 0 },
     lastPingAt: 0,
+    lastMirrorAt: 0,
+    lastMeleeAt: 0,
+    streak: 0,
+    multiKill: 0,
+    lastKillAt: 0,
     grap: null,
     joined: false,
   };
@@ -321,6 +379,7 @@ wss.on('connection', (ws, req) => {
         arenaCard: activeArenaCard,
         ammo: pl.ammo,
         drops: [...drops.values()].map(pubDrop),
+        mirrors: [...mirrors.values()].map(pubMirror),
         specPads: specPads.map(pubPad),
         hill: pubHill(),
         players: joinedPlayers().map(pubPlayer),
@@ -497,6 +556,119 @@ wss.on('connection', (ws, req) => {
       return;
     }
 
+    // ---- Deployable 45° Energy Mirror (holographic portable ricochet panel!)
+    if (msg.t === 'mirror') {
+      if (!pl.alive) return;
+      const t = now();
+      if (t - (pl.lastMirrorAt || 0) < MIRROR_COOLDOWN) return;
+      const mx = Number(msg.x), my = Number(msg.y), mz = Number(msg.z), rotY = Number(msg.rotY);
+      if (!Number.isFinite(mx) || !Number.isFinite(my) || !Number.isFinite(mz) || !Number.isFinite(rotY)) return;
+      if (Math.hypot(mx - pl.x, mz - pl.z) > 20 || my < -0.5 || my > MAX_Y) return;
+      pl.lastMirrorAt = t;
+
+      // Cap per-player active mirrors (oldest expires cleanly if exceeded)
+      const owned = [...mirrors.values()].filter((m) => m.owner === pl.id);
+      while (owned.length >= MIRROR_MAX_PER_PLAYER) {
+        const old = owned.shift();
+        mirrors.delete(old.id);
+        broadcast({ t: 'ev', kind: 'mirrorGone', id: old.id });
+      }
+      if (mirrors.size >= 12) {
+        const firstKey = mirrors.keys().next().value;
+        mirrors.delete(firstKey);
+        broadcast({ t: 'ev', kind: 'mirrorGone', id: firstKey });
+      }
+      const m = {
+        id: nextMirrorId++,
+        owner: pl.id,
+        x: mx, y: Math.max(0, my), z: mz,
+        w: 3.8, h: 3.4, thick: 0.44,
+        rotY,
+        cos: Math.cos(rotY),
+        sin: Math.sin(rotY),
+        expiresAt: t + MIRROR_LIFE,
+      };
+      mirrors.set(m.id, m);
+      broadcast({ t: 'ev', kind: 'mirrorAdd', mirror: pubMirror(m), byName: pl.name });
+      return;
+    }
+
+    // ---- Kinetic Melee Slash & Incoming Bullet/Rocket Parry!
+    if (msg.t === 'melee') {
+      if (!pl.alive) return;
+      const t = now();
+      if (t - (pl.lastMeleeAt || 0) < MELEE_COOLDOWN) return;
+      const px = Number(msg.px), py = Number(msg.py), pz = Number(msg.pz);
+      let dx = Number(msg.dx), dy = Number(msg.dy), dz = Number(msg.dz);
+      if (![px, py, pz, dx, dy, dz].every(Number.isFinite)) return;
+      if (Math.hypot(px - pl.x, py - (pl.y + 1.3), pz - pl.z) > 3.2) return;
+      const dl = Math.hypot(dx, dy, dz) || 1;
+      dx /= dl; dy /= dl; dz /= dl;
+      pl.lastMeleeAt = t;
+
+      // 1) Deflect / Parry any incoming enemy bullets, rail slugs, chakrams OR ROCKETS!
+      let parriedCount = 0;
+      for (const proj of projectiles.values()) {
+        if (proj.dead || proj.owner === pl.id) continue;
+        const rx = proj.x - px, ry = proj.y - py, rz = proj.z - pz;
+        const dist = Math.hypot(rx, ry, rz);
+        if (dist > PARRY_RANGE) continue;
+        const dot = dist > 0.05 ? (rx * dx + ry * dy + rz * dz) / dist : 1;
+        if (dot < 0.22 && dist > 1.35) continue;
+
+        // Parried! Flip ownership, boost speed 1.28x, aim straight along parrier's crosshair!
+        const curSpd = Math.hypot(proj.vx, proj.vy, proj.vz) || WEAPONS[proj.type]?.speed || 42;
+        const newSpd = Math.min(340, curSpd * 1.28);
+        proj.owner = pl.id;
+        proj.vx = dx * newSpd;
+        proj.vy = dy * newSpd;
+        proj.vz = dz * newSpd;
+        proj.speed = newSpd;
+        proj.age = 0;
+        proj.parried = true;
+        proj.bounces = Math.max(1, proj.bounces);
+        proj.x = px + dx * Math.max(0.85, Math.min(2.0, dist));
+        proj.y = py + dy * Math.max(0.85, Math.min(2.0, dist));
+        proj.z = pz + dz * Math.max(0.85, Math.min(2.0, dist));
+        parriedCount++;
+        pl.score += 35;
+        broadcast({
+          t: 'ev', kind: 'parry',
+          by: pl.id, byName: pl.name,
+          projId: proj.id, projType: proj.type,
+          x: +proj.x.toFixed(3), y: +proj.y.toFixed(3), z: +proj.z.toFixed(3),
+          vx: +proj.vx.toFixed(2), vy: +proj.vy.toFixed(2), vz: +proj.vz.toFixed(2),
+        });
+      }
+
+      // 2) Close-range Kinetic Slash damage + knockback impulse to enemies in front
+      const dmg = Math.max(1, Math.round(MELEE_DAMAGE * (pl.stats?.gunDmgMult || 1)));
+      const styleMeta = { air: !!msg.air, slingshot: !!msg.grap, recoilJump: !!msg.rec };
+      for (const other of players.values()) {
+        if (!other.joined || !other.alive || other.id === pl.id) continue;
+        const ex = other.x - pl.x, ey = (other.y + 1.0) - (pl.y + 1.2), ez = other.z - pl.z;
+        const dist = Math.hypot(ex, ey, ez);
+        if (dist > MELEE_RANGE) continue;
+        const dot = dist > 0.05 ? (ex * dx + ey * dy + ez * dz) / dist : 1;
+        if (dot < 0.32 && dist > 1.2) continue;
+        applyDamage(other, dmg, pl.id, 'melee', false, pl.x, pl.z, styleMeta);
+        if (other.alive) {
+          broadcast({
+            t: 'ev', kind: 'knock', target: other.id, by: pl.id,
+            vx: +(dx * 15.5).toFixed(2), vy: 6.4, vz: +(dz * 15.5).toFixed(2),
+          });
+        }
+      }
+
+      broadcast({
+        t: 'ev', kind: 'meleeFx', by: pl.id,
+        x: +px.toFixed(2), y: +py.toFixed(2), z: +pz.toFixed(2),
+        dx: +dx.toFixed(3), dy: +dy.toFixed(3), dz: +dz.toFixed(3),
+        parried: parriedCount > 0,
+      });
+      return;
+    }
+
     // ---- manual weapon reload
     if (msg.t === 'reload') {
       const type = msg.type;
@@ -562,6 +734,9 @@ wss.on('connection', (ws, req) => {
       for (let k = 0; k < dirs.length; k++) {
         const pid = dirs.length === 1 ? shotId : shotId * 1000 + k;
         const proj = makeProjectile(type, pl.id, pid, [mx, my, mz], dirs[k], mods);
+        proj.shotAir = !!msg.air;
+        proj.shotGrap = !!msg.grap;
+        proj.shotRecoil = !!msg.rec;
         projectiles.set(proj.id, proj);
         broadcast({
           t: 'shot', id: proj.id, type, owner: pl.id,
@@ -612,14 +787,23 @@ let lastSnap = 0;
 setInterval(() => {
   const t = now();
 
-  // Collect alive players once per tick for subtle ricochet target-catching & hit tests
+  // Collect alive players & active mirrors once per tick
   const alivePlayers = [];
   for (const pl of players.values()) {
     if (pl.joined && pl.alive) alivePlayers.push(pl);
   }
+  const activeMirrors = [];
+  for (const [mid, m] of [...mirrors]) {
+    if (t >= m.expiresAt) {
+      mirrors.delete(mid);
+      broadcast({ t: 'ev', kind: 'mirrorGone', id: mid });
+    } else {
+      activeMirrors.push(m);
+    }
+  }
 
   // projectiles — substepped so fast bullets can't tunnel through bodies or walls.
-  // Bullets ricochet off buildings/ground (shared advanceProjectile); rockets explode.
+  // Bullets ricochet off buildings/mirrors/ground (shared advanceProjectile); rockets explode.
   for (const [id, p] of [...projectiles]) {
     const w = WEAPONS[p.type];
     const speed = Math.hypot(p.vx, p.vy, p.vz) || 1;
@@ -627,7 +811,7 @@ setInterval(() => {
     const sub = TICK / total;
 
     for (let s = 0; s < total; s++) {
-      const ev = advanceProjectile(city, p, sub, alivePlayers);
+      const ev = advanceProjectile(city, p, sub, alivePlayers, activeMirrors);
       if (ev && ev.kind === 'bounce') {
         if (ev.steered) {
           broadcast({
@@ -666,7 +850,12 @@ setInterval(() => {
         const hSpd = Math.hypot(p.vx, p.vz);
         const srcX = hSpd > 0.1 ? p.x - (p.vx / hSpd) * 16 : (owner ? owner.x : p.x);
         const srcZ = hSpd > 0.1 ? p.z - (p.vz / hSpd) * 16 : (owner ? owner.z : p.z);
-        applyDamage(hitTarget, Math.max(1, Math.round(baseDmg * mult)), p.owner, p.type, p.bounces > 0, srcX, srcZ);
+        applyDamage(hitTarget, Math.max(1, Math.round(baseDmg * mult)), p.owner, p.type, p.bounces > 0, srcX, srcZ, {
+          parried: !!p.parried,
+          air: !!p.shotAir,
+          slingshot: !!p.shotGrap,
+          recoilJump: !!p.shotRecoil,
+        });
       }
       break;
     }

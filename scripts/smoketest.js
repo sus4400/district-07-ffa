@@ -476,6 +476,65 @@ async function main() {
     check('ricochet ignores shooter and wide-angle enemies (non-aggressive)',
       !!evWide && evWide.steered === false && Math.abs(rpWide.vz) < 1e-4);
 
+    // ---- Deployable 45° Energy Mirror + Kinetic Melee / Rocket Parry + Style Medals ----
+    // Move A and B cleanly into open Central Plaza facing each other
+    const walkTo = async (client, fromX, fromZ, toX, toZ) => {
+      let cx = fromX, cz = fromZ;
+      for (let g = 0; g < 300 && Math.hypot(toX - cx, toZ - cz) > 0.4; g++) {
+        const ddx = toX - cx, ddz = toZ - cz, dl = Math.hypot(ddx, ddz);
+        const st = Math.min(1.1, dl);
+        cx += (ddx / dl) * st; cz += (ddz / dl) * st;
+        client.send({ t: 'input', x: cx, y: 0, z: cz, yaw: 0 });
+      }
+      return { x: cx, z: cz };
+    };
+    const snapNow = await waitSnap(a, (m) => m.players.length === 2, 1500, 'pre-mirror snap');
+    const pA0 = snapOf(snapNow, 1), pB0 = snapOf(snapNow, 2);
+    const pA1 = await walkTo(a, pA0.x, pA0.z, -3.2, 0);
+    const pB1 = await walkTo(b, pB0.x, pB0.z, 2.5, 0);
+    await sleep(80);
+
+    // 1. Deploy 45° Energy Mirror off to the side at (0, 0, -4.5) & verify broadcast + 90° bullet reflection
+    a.send({ t: 'mirror', x: 0, y: 0, z: -4.5, rotY: Math.PI / 4 });
+    const mirEv = await b.waitFor((m) => m.t === 'ev' && m.kind === 'mirrorAdd', 1500, 'mirrorAdd event');
+    check('deployable 45° Energy Mirror broadcasts to all players', !!mirEv.mirror && mirEv.mirror.owner === 1 && mirEv.mirror.w > 3);
+    const mp = bl.makeProjectile('gun', 1, 701, [-2.0, 1.2, -4.5], [1, 0, 0]);
+    let mirHit = null;
+    for (let i = 0; i < 80 && !mirHit; i++) {
+      const e = bl.advanceProjectile(testCity, mp, 1 / 120, null, [mirEv.mirror]);
+      if (e && e.surface === 'mirror') mirHit = e;
+    }
+    check('deployed 45° Energy Mirror banks bullets ~90° with full energy',
+      !!mirHit && Math.abs(mp.vx) < 20 && Math.abs(mp.vz) > 100,
+      mirHit ? `vx=${mp.vx.toFixed(1)} vz=${mp.vz.toFixed(1)}` : 'no mirror hit');
+
+    // 2. Rocket Parry: A fires rocket straight (+X) toward B; B triggers Kinetic Melee/Parry (-X) to deflect it back!
+    a.send({ t: 'fire', type: 'rocket', shotId: 40, px: pA1.x + 0.5, py: 1.3, pz: pA1.z, dx: 1, dy: 0, dz: 0, air: true });
+    await b.waitFor((m) => m.t === 'shot' && m.type === 'rocket' && m.id === 40, 1500, 'incoming rocket shot');
+    await sleep(65); // let rocket travel ~2.7m into B's parry cone
+    b.send({ t: 'melee', px: pB1.x, py: 1.3, pz: pB1.z, dx: -1, dy: 0, dz: 0 });
+    const parryEv = await a.waitFor((m) => m.t === 'ev' && m.kind === 'parry' && m.by === 2, 1500, 'rocket parry event');
+    check('Kinetic Melee parries incoming rocket back at shooter with boosted speed',
+      parryEv.projId === 40 && parryEv.projType === 'rocket' && parryEv.vx < -45,
+      `vx=${parryEv.vx}`);
+
+    // Note: parried rocket flies right back and explodes on A! Wait for A's respawn or test fresh melee hit + style kill!
+    const pB2 = await walkTo(b, pB1.x, pB1.z, pA1.x + 1.8, pA1.z);
+    await sleep(800); // melee cooldown
+    b.send({ t: 'melee', px: pB2.x, py: 1.3, pz: pB2.z, dx: -1, dy: 0, dz: 0, air: true });
+    const meleeHit = await a.waitFor((m) => m.t === 'ev' && m.kind === 'hit' && m.weapon === 'melee' && m.target === 1, 1500, 'melee hit');
+    check('Kinetic Melee deals close-range slash damage', meleeHit.dmg >= 40, `dmg=${meleeHit.dmg}`);
+
+    // 4. Style Kill Medals: if A already died to parried rocket + melee, check that kill event; otherwise finish A with airborne recoil-jump rocket!
+    let styleKill = b.msgs.find((m) => m.t === 'ev' && m.kind === 'kill' && m.victim === 1 && Array.isArray(m.medals) && m.medals.length > 0 && m.killer === 2 && m.weapon !== 'rocket');
+    if (!styleKill) {
+      b.send({ t: 'fire', type: 'rocket', shotId: 41, px: pB2.x - 0.5, py: 1.3, pz: pB2.z, dx: -1, dy: 0, dz: 0, air: true, rec: true });
+      styleKill = await b.waitFor((m) => m.t === 'ev' && m.kind === 'kill' && m.victim === 1 && Array.isArray(m.medals) && m.medals.length > 0, 2000, 'style kill event');
+    }
+    check('style kill event broadcasts live medals & bonus style points',
+      Array.isArray(styleKill.medals) && styleKill.medals.length > 0 && styleKill.stylePts >= 25,
+      `medals=${JSON.stringify(styleKill.medals)} pts=${styleKill.stylePts}`);
+
     // ---- disconnect ----
     b.close();
     const leave = await a.waitFor((m) => m.t === 'ev' && m.kind === 'leave' && m.id === 2, 2000, 'leave event');

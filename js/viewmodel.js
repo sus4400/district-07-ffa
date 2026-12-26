@@ -182,6 +182,13 @@ export function createViewModel(camera, accentHex = 0x2f7df6, sleeveHex = 0x2c3b
   let chakramThrowR = 0, chakramThrowL = 0;
   let hellfireHeat = 0;
   let pumpTimer = 0;
+  let meleeTimer = 0;
+  let meleeParry = false;
+
+  function playMelee(parried = false) {
+    meleeTimer = 1.0;
+    meleeParry = !!parried;
+  }
 
   function setWeapon(type) {
     if (!models[type] || type === curType) return;
@@ -250,6 +257,7 @@ export function createViewModel(camera, accentHex = 0x2f7df6, sleeveHex = 0x2c3b
     chakramThrowL = Math.max(0, chakramThrowL - d * 3.4);
     hellfireHeat = Math.max(0, hellfireHeat - d * 1.6);
     pumpTimer = Math.max(0, pumpTimer - d * 2.1);
+    meleeTimer = Math.max(0, meleeTimer - d * 3.6);
 
     // Pulse Rifle reciprocating bolt carrier
     if (pulseBolt) {
@@ -423,15 +431,18 @@ export function createViewModel(camera, accentHex = 0x2f7df6, sleeveHex = 0x2c3b
       activeWeaponMesh.rotation.x = -cardDropWeapon * 0.55;
     }
 
+    const meleeSwing = meleeTimer > 0 ? Math.sin(meleeTimer * Math.PI) : 0;
+    const meleeArc = meleeTimer > 0 ? (0.5 - meleeTimer) * 2.0 : 0;
+
     rig.position.set(
-      swayX + bx + vibX - relBell * 0.03,
-      swayY - by - swapDrop * 0.16 + airDrop + (sliding ? -0.032 : 0) - relBell * 0.11 + specY,
-      recoilZ + ch * 0.022 + specZ
+      swayX + bx + vibX - relBell * 0.03 + meleeSwing * 0.05,
+      swayY - by - swapDrop * 0.16 + airDrop + (sliding ? -0.032 : 0) - relBell * 0.11 + specY - meleeSwing * 0.04,
+      recoilZ + ch * 0.022 + specZ - meleeSwing * 0.04
     );
     rig.rotation.set(
-      recoilPitch - swapDrop * 0.48 - relBell * 0.32 + specPitch,
-      swayX * 1.3 + relBell * 0.18,
-      damp(rig.rotation.z, slideRoll + wallRoll + relBell * 0.48 - swayX * 2.0, 12, d)
+      recoilPitch - swapDrop * 0.48 - relBell * 0.32 + specPitch - meleeSwing * 0.16,
+      swayX * 1.3 + relBell * 0.18 - meleeSwing * 0.22,
+      damp(rig.rotation.z, slideRoll + wallRoll + relBell * 0.48 - swayX * 2.0 + meleeSwing * 0.25, 12, d)
     );
 
     if (cardDropWeapon > 0.05) {
@@ -466,6 +477,14 @@ export function createViewModel(camera, accentHex = 0x2f7df6, sleeveHex = 0x2c3b
       lty = 0.14 - (1 - cardDropWeapon) * 0.18;
       ltz = 0.02;
       lrx = 0.05; lry = 0.45 + snapRecoil * 2.2; lrz = -0.22;
+    } else if (meleeTimer > 0.01) {
+      // Snappy diagonal kinetic parry / slash across the center of screen with left forearm!
+      ltx = -0.34 + meleeSwing * 0.42 + meleeArc * 0.08;
+      lty = -0.04 + meleeSwing * 0.14 - meleeArc * 0.07;
+      ltz = -0.02 - meleeSwing * (meleeParry ? 0.30 : 0.24);
+      lrx = -0.25 - meleeSwing * 0.55;
+      lry = 0.28 - meleeArc * 0.9;
+      lrz = -0.45 + meleeSwing * 0.9;
     } else if (grappling) {
       ltx = -0.44; lty = -0.02; ltz = -0.10;
       lrx = 0.05; lry = 0.08; lrz = 0.15;
@@ -508,6 +527,6 @@ export function createViewModel(camera, accentHex = 0x2f7df6, sleeveHex = 0x2c3b
 
   return {
     anchor, setWeapon, setStyle, setAccent: (h) => setStyle(h),
-    kick, playCardBreak, update, getMuzzleWorld, getLeftGrappleWorld,
+    kick, playMelee, playCardBreak, update, getMuzzleWorld, getLeftGrappleWorld,
   };
 }

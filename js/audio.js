@@ -4,11 +4,25 @@ class SoundEngine {
     this.ctx = null;
     this.noiseBuf = null;
     this.muted = false;
+    this.musicMuted = false;
+    this.musicVol = 0.42;
+    this.musicIntensity = 0.2;
+    this._musicTimer = 0;
+    this._musicStep = 0;
+    this._musicPlaying = false;
     try { this.muted = localStorage.getItem('district-muted') === '1'; } catch {}
+    try { this.musicMuted = localStorage.getItem('district-music-muted') === '1'; } catch {}
+    try {
+      const rawMv = localStorage.getItem('district-music-vol');
+      if (rawMv !== null && rawMv !== '') {
+        const mv = Number(rawMv);
+        if (Number.isFinite(mv) && mv >= 0 && mv <= 1) this.musicVol = mv;
+      }
+    } catch {}
   }
 
   unlock() {
-    if (this.muted) return;
+    if (this.muted && this.musicMuted) return;
     if (!this.ctx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
@@ -21,6 +35,9 @@ class SoundEngine {
     }
     if (this.ctx && this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
+    }
+    if (this._musicPlaying && !this.musicMuted && !this._musicTimer) {
+      this._beginMusicLoop();
     }
   }
 
@@ -281,6 +298,198 @@ class SoundEngine {
         if (this._ready()) this._tone('sine', f, f * 0.72, 0.09, 0.055);
       }, i * 28);
     });
+  }
+
+  // Deployable 45° Energy Mirror activation chime
+  mirrorDeploy() {
+    if (!this._ready()) return;
+    this._noise(0.09, 2800, 'bandpass', 0.11, 0.001, 1.6);
+    this._tone('sine', 480, 960, 0.13, 0.085);
+    setTimeout(() => { if (this._ready()) this._tone('triangle', 960, 1440, 0.11, 0.065); }, 65);
+  }
+
+  // Kinetic Melee slash whoosh
+  melee() {
+    if (!this._ready()) return;
+    this._noise(0.11, 1500, 'bandpass', 0.17, 0.001, 1.1);
+    this._tone('sawtooth', 320, 110, 0.09, 0.09);
+  }
+
+  // Iconic Ultrakill-style metallic bell-chime + sub punch on Rocket/Bullet Parry!
+  parry() {
+    if (!this._ready()) return;
+    this._noise(0.14, 3800, 'highpass', 0.22, 0.001, 1.2);
+    this._tone('sine', 160, 48, 0.22, 0.24);
+    this._tone('triangle', 1560, 1180, 0.24, 0.16);
+    this._tone('sine', 2340, 2280, 0.32, 0.11);
+    setTimeout(() => { if (this._ready()) this._tone('sine', 3120, 2980, 0.22, 0.075); }, 45);
+  }
+
+  // Style Kill Medal & Announcer synth stingers
+  medal(tag = '') {
+    if (!this._ready()) return;
+    const u = String(tag).toUpperCase();
+    if (u.includes('PARRY') || u.includes('SLINGSHOT')) {
+      this._tone('triangle', 587, 880, 0.12, 0.09);
+      setTimeout(() => { if (this._ready()) this._tone('sine', 1174, 1568, 0.18, 0.085); }, 70);
+    } else if (u.includes('DOUBLE') || u.includes('TRIPLE') || u.includes('MEGA') || u.includes('STREAK') || u.includes('RAMPAGE') || u.includes('UNSTOPPABLE')) {
+      const chord = [440, 554, 659, 880];
+      chord.forEach((f, i) => {
+        setTimeout(() => { if (this._ready()) this._tone('sawtooth', f, f * 1.02, 0.14, 0.055); }, i * 55);
+      });
+    } else {
+      // BANK SHOT / AIRBORNE / RECOIL JUMP / KINETIC SLASH
+      this._tone('triangle', 523, 784, 0.11, 0.08);
+      setTimeout(() => { if (this._ready()) this._tone('sine', 784, 1046, 0.13, 0.065); }, 65);
+    }
+  }
+
+  // ---------- Procedural Dynamic Combat Soundtrack (132 BPM WebAudio Step Sequencer) ----------
+  toggleMusic() {
+    this.musicMuted = !this.musicMuted;
+    try { localStorage.setItem('district-music-muted', this.musicMuted ? '1' : '0'); } catch {}
+    if (this.musicMuted) {
+      this._stopMusicLoop();
+    } else {
+      this.unlock();
+      if (this._musicPlaying) this._beginMusicLoop();
+    }
+    return this.musicMuted;
+  }
+
+  setMusicVolume(v) {
+    this.musicVol = Math.max(0, Math.min(1, Number(v) || 0));
+    try { localStorage.setItem('district-music-vol', String(this.musicVol)); } catch {}
+  }
+
+  setMusicIntensity(level) {
+    const t = Math.max(0, Math.min(1, Number(level) || 0));
+    this.musicIntensity += (t - this.musicIntensity) * 0.18;
+  }
+
+  startMusic() {
+    this._musicPlaying = true;
+    if (!this.musicMuted) {
+      this.unlock();
+      this._beginMusicLoop();
+    }
+  }
+
+  stopMusic() {
+    this._musicPlaying = false;
+    this._stopMusicLoop();
+  }
+
+  _stopMusicLoop() {
+    if (this._musicTimer) {
+      clearInterval(this._musicTimer);
+      this._musicTimer = 0;
+    }
+  }
+
+  _beginMusicLoop() {
+    if (this._musicTimer || this.musicMuted) return;
+    // 132 BPM -> 16th note = 113.6 ms
+    const stepMs = Math.round((60 / 132 / 4) * 1000);
+    this._musicTimer = setInterval(() => this._musicTick(), stepMs);
+  }
+
+  _musicTick() {
+    if (this.musicMuted || !this._musicPlaying || this.musicVol <= 0.01) return;
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime + 0.015;
+    const step = this._musicStep++ % 64;
+    const barStep = step % 16;
+    const bar = Math.floor(step / 16);
+    const inten = this.musicIntensity;
+    const v = this.musicVol * 0.24;
+
+    // 4-bar D-minor street-cyber bass progression: D2 -> Bb1 -> C2 -> A1
+    const roots = [73.42, 58.27, 65.41, 55.0];
+    const root = roots[bar];
+
+    // 1. Punchy Analog Kick (4-on-the-floor + breakbeat syncopation at high intensity)
+    const kickHit = barStep === 0 || barStep === 6 || barStep === 8 || (inten > 0.5 && barStep === 14) || (inten > 0.78 && barStep === 11);
+    if (kickHit) {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(125, t);
+      osc.frequency.exponentialRampToValueAtTime(38, t + 0.09);
+      g.gain.setValueAtTime(v * (0.72 + inten * 0.45), t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.13);
+      osc.connect(g).connect(ctx.destination);
+      osc.start(t); osc.stop(t + 0.15);
+    }
+
+    // 2. Driving 16th-note Low-Passed Saw Bass
+    const bassPattern = [1, 0, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 1, 0, 1];
+    if (bassPattern[barStep]) {
+      const osc = ctx.createOscillator();
+      const filt = ctx.createBiquadFilter();
+      const g = ctx.createGain();
+      osc.type = 'sawtooth';
+      const octave = (barStep === 7 || barStep === 15) ? 2 : 1;
+      osc.frequency.setValueAtTime(root * octave, t);
+      filt.type = 'lowpass';
+      filt.frequency.setValueAtTime(240 + inten * 620, t);
+      filt.frequency.exponentialRampToValueAtTime(140 + inten * 180, t + 0.1);
+      filt.Q.value = 2.4 + inten * 2.0;
+      g.gain.setValueAtTime(v * (0.42 + inten * 0.25), t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.105);
+      osc.connect(filt).connect(g).connect(ctx.destination);
+      osc.start(t); osc.stop(t + 0.12);
+    }
+
+    // 3. Mid-Intensity Layer: Crisp Snare (beats 2 & 4) + Tight 16th Hi-Hats
+    if (inten >= 0.30 && this.noiseBuf) {
+      if (barStep === 4 || barStep === 12) {
+        const src = ctx.createBufferSource();
+        src.buffer = this.noiseBuf;
+        const filt = ctx.createBiquadFilter();
+        filt.type = 'bandpass';
+        filt.frequency.setValueAtTime(1850, t);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(v * (0.38 + inten * 0.28), t);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.09);
+        src.connect(filt).connect(g).connect(ctx.destination);
+        src.start(t); src.stop(t + 0.11);
+      }
+      if (barStep % 2 === 1 || inten > 0.65) {
+        const src = ctx.createBufferSource();
+        src.buffer = this.noiseBuf;
+        const filt = ctx.createBiquadFilter();
+        filt.type = 'highpass';
+        filt.frequency.setValueAtTime(7200, t);
+        const g = ctx.createGain();
+        const accent = barStep % 4 === 2 ? 0.24 : 0.13;
+        g.gain.setValueAtTime(v * accent * Math.min(1, (inten - 0.2) * 1.4), t);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.032);
+        src.connect(filt).connect(g).connect(ctx.destination);
+        src.start(t); src.stop(t + 0.045);
+      }
+    }
+
+    // 4. Peak-Intensity Layer (KOTH Contested / Killstreak / Specialist): Acid Synth Arp!
+    if (inten >= 0.68) {
+      const scale = [1, 1.1892, 1.3348, 1.4983, 1.7818, 2.0]; // D minor pentatonic/natural ratios
+      const arpIdx = [0, 2, 3, 5, 3, 2, 4, 2, 0, 3, 4, 5, 4, 3, 2, 1][barStep];
+      const freq = root * 4 * scale[arpIdx];
+      const osc = ctx.createOscillator();
+      const filt = ctx.createBiquadFilter();
+      const g = ctx.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(freq, t);
+      filt.type = 'bandpass';
+      filt.frequency.setValueAtTime(freq * 2.2, t);
+      filt.Q.value = 3.0;
+      const peakGain = v * 0.24 * Math.min(1, (inten - 0.65) * 3.0);
+      g.gain.setValueAtTime(peakGain, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.09);
+      osc.connect(filt).connect(g).connect(ctx.destination);
+      osc.start(t); osc.stop(t + 0.11);
+    }
   }
 }
 
