@@ -43,7 +43,9 @@ const MIME = {
 
 const server = http.createServer((req, res) => {
   req.socket?.setNoDelay?.(true);
-  const url = new URL(req.url, 'http://x');
+  let url;
+  try { url = new URL(req.url, 'http://x'); }
+  catch { res.writeHead(400); return res.end('bad request'); }
   if (url.pathname === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     return res.end(JSON.stringify({ ok: true, players: joinedPlayers().length, maxPlayers: MAX_PLAYERS }));
@@ -51,8 +53,10 @@ const server = http.createServer((req, res) => {
   let p = path.normalize(path.join(ROOT, url.pathname));
   if (!p.startsWith(ROOT)) { res.writeHead(403); return res.end('forbidden'); }
   if (url.pathname === '/') p = path.join(ROOT, 'index.html');
+  // only the game client's own files are public
+  const rel = path.relative(ROOT, p).split(path.sep).join('/');
   const ext = path.extname(p).toLowerCase();
-  if (!MIME[ext]) { res.writeHead(404); return res.end('not found'); }
+  if (!(rel === 'index.html' || /^(js|shared)\//.test(rel)) || !MIME[ext]) { res.writeHead(404); return res.end('not found'); }
   const headers = { 'Content-Type': MIME[ext], 'Cache-Control': 'no-cache' };
   fs.readFile(p, (err, data) => {
     if (err) { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('not found'); }
@@ -61,7 +65,7 @@ const server = http.createServer((req, res) => {
 });
 
 // Disable perMessageDeflate so small real-time FPS packets never wait on zlib framing
-const wss = new WebSocketServer({ server, perMessageDeflate: false });
+const wss = new WebSocketServer({ server, perMessageDeflate: false, maxPayload: 4096 });
 
 const players = new Map();     // id -> player
 const projectiles = new Map(); // shotId -> projectile
@@ -285,9 +289,13 @@ wss.on('connection', (ws, req) => {
   };
   players.set(ws, pl); // keyed by ws until join assigns id
 
-  ws.on('message', (raw) => {
+  // without a listener, a malformed or oversized frame would crash the process
+  ws.on('error', (err) => console.warn(`[ws] ${err.message}`));
+
+  function handleMessage(raw) {
     let msg;
     try { msg = JSON.parse(raw); } catch { return; }
+    if (!msg || typeof msg !== 'object') return;
 
     if (!pl.joined) {
       if (msg.t !== 'join') return;
@@ -324,6 +332,7 @@ wss.on('connection', (ws, req) => {
 
     if (msg.t === 'input') {
       const px = Number(msg.x), pz = Number(msg.z);
+      if (!Number.isFinite(px) || !Number.isFinite(pz)) return;
       const py = Math.min(MAX_Y, Math.max(0, Number(msg.y) || 0));
       const yaw = Number(msg.yaw) || 0;
       // lenient speed clamp against last known position
@@ -491,9 +500,10 @@ wss.on('connection', (ws, req) => {
     // ---- manual weapon reload
     if (msg.t === 'reload') {
       const type = msg.type;
+      if (!Object.hasOwn(WEAPONS, type)) return;
       const w = WEAPONS[type];
       const a = pl.ammo[type];
-      if (!w || !a || !pl.alive) return;
+      if (!a || !pl.alive) return;
       const capMag = Math.max(1, Math.round(w.magSize * (pl.stats?.magMult || 1)));
       if (a.mag >= capMag || a.res <= 0) return;
       const t = now();
@@ -505,8 +515,9 @@ wss.on('connection', (ws, req) => {
 
     if (msg.t === 'fire') {
       const type = msg.type;
+      if (!Object.hasOwn(WEAPONS, type)) return;
       const w = WEAPONS[type];
-      if (!w || !pl.alive) return;
+      if (!pl.alive) return;
       const t = now();
       // Finish pending reload if its timer elapsed
       if (pl.reloadingWeapon && t >= pl.reloadingUntil) {
@@ -562,6 +573,12 @@ wss.on('connection', (ws, req) => {
       send(ws, { t: 'ammo', ammo: pl.ammo });
       return;
     }
+  }
+
+  // one player's bad message must never take the server down for everyone
+  ws.on('message', (raw) => {
+    try { handleMessage(raw); }
+    catch (err) { console.warn(`[bad message] ${err.message}`); }
   });
 
   ws.on('close', () => {
