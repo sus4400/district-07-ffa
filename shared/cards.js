@@ -1,6 +1,6 @@
-// Shared FragPunk-style trade-off card deck (18 cards total):
-//   - 14 Personal Trade-Off Cards (equip up to 2; every BUFF has a direct DEBUFF)
-//   - 4 Global ARENA MUTATOR Cards (transforms the entire arena's physics/weather/rules for ALL players!)
+// Shared FragPunk-style trade-off card deck (24 cards total):
+//   - 18 Personal Trade-Off Cards (equip up to 2; every BUFF has a direct DEBUFF)
+//   - 6 Global ARENA MUTATOR Cards (transforms the entire arena's physics/weather/rules for ALL players!)
 
 export const MAX_CARDS = 2;
 
@@ -195,8 +195,68 @@ export const CARDS = [
       s.gunCdMult *= 1.25;
     },
   },
+  {
+    id: 'recoil_jet',
+    name: 'BACKBLAST JETS',
+    tag: 'IMPULSE',
+    accent: '#ff6b35',
+    buff: '+125% Weapon Pushback Force & +1 Air Jump',
+    debuff: '-22% Ground Move Speed & +35% Recoil',
+    apply(s) {
+      s.knockbackMult *= 2.25;
+      s.extraAirJumps += 1;
+      s.moveMult *= 0.78;
+      s.recoilMult *= 1.35;
+    },
+  },
+  {
+    id: 'heavy_anchor',
+    name: 'IRON STANCE',
+    tag: 'STABILITY',
+    accent: '#5a7088',
+    buff: '-75% Gun Pushback, -60% Recoil & +25% HP',
+    debuff: '-22% Jump Height & -25% Slide Speed',
+    apply(s) {
+      s.knockbackMult *= 0.25;
+      s.recoilMult *= 0.4;
+      s.maxHpMult *= 1.25;
+      s.jumpMult *= 0.78;
+      s.slideMult *= 0.75;
+    },
+  },
+  {
+    id: 'berserker',
+    name: 'BLOODLUST',
+    tag: 'AGGRO',
+    accent: '#d92b4b',
+    buff: '+40% Fire Rate, +20% Speed & +18 HP on Kill',
+    debuff: 'Take +35% More Damage & -30% Mag Size',
+    apply(s) {
+      s.gunCdMult *= 0.6;
+      s.moveMult *= 1.2;
+      s.healOnKill += 18;
+      s.damageTakenMult *= 1.35;
+      s.magMult *= 0.7;
+    },
+  },
+  {
+    id: 'slingshot',
+    name: 'APEX SLING',
+    tag: 'GRAPPLE',
+    accent: '#2ec99b',
+    buff: '+55% Grapple Swing, +35% Launch & +1 Air Jump',
+    debuff: '-25% Weapon Damage & -15% Max Health',
+    apply(s) {
+      s.grappleSpeedMult *= 1.35;
+      s.grappleSteerMult *= 1.55;
+      s.extraAirJumps += 1;
+      s.gunDmgMult *= 0.75;
+      s.rocketDmgMult *= 0.75;
+      s.maxHpMult *= 0.85;
+    },
+  },
 
-  // ==================== GLOBAL ARENA-CHANGING CARDS (4) ====================
+  // ==================== GLOBAL ARENA-CHANGING CARDS (6) ====================
   {
     id: 'arena_lowgrav',
     name: 'ZERO-G DISTRICT',
@@ -253,6 +313,36 @@ export const CARDS = [
       s.damageTakenMult *= 1.35;
     },
   },
+  {
+    id: 'arena_kickback',
+    name: 'NEWTON CHAOS',
+    tag: 'ARENA MUTATOR',
+    arena: true,
+    accent: '#ff7a29',
+    buff: 'Arena-Wide +160% Gun & Rocket Recoil Pushback',
+    debuff: 'Everyone Gets -20% Gravity & +40% Recoil',
+    apply(s) {
+      s.knockbackMult *= 2.6;
+      s.gravMult *= 0.8;
+      s.recoilMult *= 1.4;
+    },
+  },
+  {
+    id: 'arena_titan',
+    name: 'HEAVY METAL',
+    tag: 'ARENA MUTATOR',
+    arena: true,
+    accent: '#4b83d9',
+    buff: 'Arena-Wide +50% HP, +40% Splash & +45% Grapple',
+    debuff: 'Everyone Gets -18% Speed & +25% Gravity',
+    apply(s) {
+      s.maxHpMult *= 1.5;
+      s.rocketSplashRadMult *= 1.4;
+      s.grappleRangeMult *= 1.45;
+      s.moveMult *= 0.82;
+      s.gravMult *= 1.25;
+    },
+  },
 ];
 
 export const PERSONAL_CARDS = CARDS.filter((c) => !c.arena);
@@ -304,8 +394,10 @@ export function computeStats(cardIds = [], arenaCardId = null) {
     extraBounces: 0,
     noBounces: false,
     recoilMult: 1,
+    knockbackMult: 1,
     grappleRangeMult: 1,
     grappleSpeedMult: 1,
+    grappleSteerMult: 1,
     specCostMult: 1,
     healOnHit: 0,
     healOnKill: 0,

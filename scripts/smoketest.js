@@ -340,13 +340,32 @@ async function main() {
     const specAfter = await b.waitFor((m) => m.t === 'specState' && m.energy < 100, 1500, 'specialist energy consumed');
     check('Ragnarok Gravity Slam triggers AoE shockwave & drains energy', slamFx.radius >= 9 && specAfter.energy === 66, `energy=${specAfter.energy}`);
 
-    // ---- Expanded 18-card deck + Global Arena Mutator card broadcast ----
-    check('18-card deck has 14 personal + 4 arena mutators', cd.CARDS.length === 18 && cd.PERSONAL_CARDS.length === 14 && cd.ARENA_CARDS.length === 4);
+    // ---- Expanded 24-card deck (18 Personal + 6 Arena Mutators) + Global Arena Mutator card broadcast ----
+    check('24-card deck has 18 personal + 6 arena mutators', cd.CARDS.length === 24 && cd.PERSONAL_CARDS.length === 18 && cd.ARENA_CARDS.length === 6);
     b.send({ t: 'arenaCard', card: 'arena_storm' });
     const arenaEv = await a.waitFor((m) => m.t === 'ev' && m.kind === 'arenaCard', 1500, 'arena card event');
     check('arena mutator card broadcasts to all players', arenaEv.card === 'arena_storm' && arenaEv.byName === 'TESTB');
     const comboStats = cd.computeStats(['double_tap'], 'arena_ricochet');
     check('personal + arena cards stack cleanly', comboStats.magMult === 1.6 && comboStats.extraBounces === 8);
+    const jetStats = cd.computeStats(['recoil_jet', 'slingshot'], 'arena_kickback');
+    const anchorStats = cd.computeStats(['heavy_anchor']);
+    check('new impulse, stability & slingshot cards compute exact stats',
+      Math.abs(jetStats.knockbackMult - 2.25 * 2.6) < 1e-4 &&
+      jetStats.grappleSteerMult === 1.55 &&
+      jetStats.extraAirJumps === 2 &&
+      anchorStats.knockbackMult === 0.25 &&
+      anchorStats.maxHp === 125);
+    const pbSmg = bl.weaponPushback('smg');
+    const pbGun = bl.weaponPushback('gun');
+    const pbShot = bl.weaponPushback('shotgun');
+    const pbRailLow = bl.weaponPushback('rail', 0.2);
+    const pbRailFull = bl.weaponPushback('rail', 1.0);
+    const pbRocket = bl.weaponPushback('rocket');
+    const pbRocketJet = bl.weaponPushback('rocket', null, jetStats);
+    check('weapon firing pushback scales by weapon class, charge & cards',
+      pbSmg > 0 && pbSmg < pbGun && pbGun < pbShot && pbShot < pbRailFull && pbRailFull < pbRocket &&
+      pbRailLow < pbRailFull && pbRocketJet > pbRocket * 5,
+      `smg=${pbSmg} gun=${pbGun} shot=${pbShot} rail=${pbRailLow.toFixed(1)}->${pbRailFull} rocket=${pbRocket}`);
 
     // ---- Moving Control Zone (King of the Hill): welcome hill, capture & score tick ----
     check('welcome includes KOTH control zone', !!wa.hill && typeof wa.hill.name === 'string' && wa.hill.r >= 4 && wa.hill.timeLeft > 0);
@@ -385,6 +404,77 @@ async function main() {
     const rp0 = testCity.ramps[0];
     const rhMid = cl.floorHeightAt(testCity, rp0.x, rp0.z, 1.6);
     check('walkable ramps smoothly elevate players to overlook decks', rhMid > 1.3 && rhMid < 1.8, `midH=${rhMid.toFixed(2)}`);
+
+    // ---- Subtle Aim Assist & Subtle Ricochet Magnetism ----
+    // 1. Direct aim assist: 2.5° off-center shot toward a visible enemy 14m down Central Plaza nudges gently (< 1.8°), not aggressively
+    const offRad = 2.5 * (Math.PI / 180);
+    const rawDir = [Math.sin(offRad), 0, Math.cos(offRad)];
+    const enemyFwd = [{ id: 2, alive: true, x: 0, y: 0, z: 14 }];
+    const assisted = bl.applyAimAssist(testCity, [0, 1.05, 0], rawDir, 'gun', enemyFwd, 1);
+    const deltaDeg = Math.acos(Math.max(-1, Math.min(1, rawDir[0] * assisted[0] + rawDir[1] * assisted[1] + rawDir[2] * assisted[2]))) * (180 / Math.PI);
+    check('subtle aim assist nudges near-miss shot toward visible enemy', deltaDeg > 0.6 && deltaDeg < 1.8 && assisted[0] < rawDir[0],
+      `turn=${deltaDeg.toFixed(2)}deg`);
+
+    // 2. Aim assist ignores wide misses (8° off), rockets, and enemies occluded behind a solid building
+    const wideRad = 8 * (Math.PI / 180);
+    const wideDir = [Math.sin(wideRad), 0, Math.cos(wideRad)];
+    const wideOut = bl.applyAimAssist(testCity, [0, 1.05, 0], wideDir, 'gun', enemyFwd, 1);
+    const rocketOut = bl.applyAimAssist(testCity, [0, 1.05, 0], rawDir, 'rocket', enemyFwd, 1);
+    const blkB = wall; // solid building wall from earlier test
+    const behindWallDir = [1, 0, 0];
+    const behindWallTarget = [{ id: 2, alive: true, x: blkB.x + blkB.w / 2 + 2.5, y: 0, z: blkB.z + 0.5 }];
+    const wallOrigin = [blkB.x - blkB.w / 2 - 2.0, 1.05, blkB.z];
+    const wallOut = bl.applyAimAssist(testCity, wallOrigin, behindWallDir, 'gun', behindWallTarget, 1);
+    check('aim assist ignores wide angles, rockets, and enemies behind walls',
+      Math.abs(wideOut[0] - wideDir[0]) < 1e-6 &&
+      Math.abs(rocketOut[0] - rawDir[0]) < 1e-6 &&
+      Math.abs(wallOut[2] - behindWallDir[2]) < 1e-6);
+
+    // 3. Subtle ricochet target-catching: bounce off building wall with a visible enemy ~8° off specular in the open street!
+    const bounceDist = 4.4;
+    const off8 = 8 * (Math.PI / 180);
+    // Pure reflection of (+1, 0, 0) off west wall (nx=-1) is (-1, 0, 0); enemy stands 4.4m across the 5.4m street at 8° off
+    const ricTarget = { id: 2, alive: true, x: faceX - Math.cos(off8) * bounceDist, y: 0, z: wall.z + Math.sin(off8) * bounceDist };
+    const rpPure = bl.makeProjectile('gun', 1, 501, [faceX - 1.5, 1.05, wall.z], [1, 0, 0]);
+    const rpMag = bl.makeProjectile('gun', 1, 502, [faceX - 1.5, 1.05, wall.z], [1, 0, 0]);
+    let evPure = null, evMag = null;
+    for (let i = 0; i < 80; i++) {
+      if (!evPure) { const e = bl.advanceProjectile(testCity, rpPure, 1 / 120); if (e && e.kind === 'bounce') evPure = e; }
+      if (!evMag) { const e = bl.advanceProjectile(testCity, rpMag, 1 / 120, [ricTarget]); if (e && e.kind === 'bounce') evMag = e; }
+      if (evPure && evMag) break;
+    }
+    const spdPure = Math.hypot(rpPure.vx, rpPure.vy, rpPure.vz);
+    const spdMag = Math.hypot(rpMag.vx, rpMag.vy, rpMag.vz);
+    const ricTurnDeg = Math.acos(Math.max(-1, Math.min(1,
+      (rpPure.vx * rpMag.vx + rpPure.vy * rpMag.vy + rpPure.vz * rpMag.vz) / (spdPure * spdMag)
+    ))) * (180 / Math.PI);
+    // Also verify the steered bounce actually goes on to hit the enemy while the pure unsteered bounce misses!
+    let hitMag = false, hitPure = false;
+    for (let i = 0; i < 60; i++) {
+      bl.advanceProjectile(testCity, rpPure, 1 / 120);
+      bl.advanceProjectile(testCity, rpMag, 1 / 120);
+      if (bl.projHitsPlayer(rpPure, ricTarget.x, ricTarget.y, ricTarget.z)) hitPure = true;
+      if (bl.projHitsPlayer(rpMag, ricTarget.x, ricTarget.y, ricTarget.z)) { hitMag = true; break; }
+    }
+    check('ricochet subtly bends toward nearest visible enemy in cone & catches them',
+      !!evMag && evMag.steered === true && rpMag.vz > 0 && ricTurnDeg > 3.0 && ricTurnDeg < 11.0 &&
+      Math.abs(spdMag - spdPure) < 0.05 && hitMag && !hitPure,
+      `steered=${evMag?.steered} turn=${ricTurnDeg.toFixed(2)}deg hitMag=${hitMag} hitPure=${hitPure}`);
+
+    // 4. Ricochet never bends aggressively for wide angles (35°) or toward the bullet owner
+    const off35 = 35 * (Math.PI / 180);
+    const wideRicTargets = [
+      { id: 1, alive: true, x: faceX - 8, y: 0, z: wall.z + 0.5 }, // owner — must ignore!
+      { id: 2, alive: true, x: faceX - Math.cos(off35) * 10, y: 0, z: wall.z + Math.sin(off35) * 10 }, // 35° off — too wide!
+    ];
+    const rpWide = bl.makeProjectile('gun', 1, 503, [faceX - 1.5, 1.05, wall.z], [1, 0, 0]);
+    let evWide = null;
+    for (let i = 0; i < 80 && !evWide; i++) {
+      const e = bl.advanceProjectile(testCity, rpWide, 1 / 120, wideRicTargets);
+      if (e && e.kind === 'bounce') evWide = e;
+    }
+    check('ricochet ignores shooter and wide-angle enemies (non-aggressive)',
+      !!evWide && evWide.steered === false && Math.abs(rpWide.vz) < 1e-4);
 
     // ---- disconnect ----
     b.close();

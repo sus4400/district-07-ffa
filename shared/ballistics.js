@@ -1,6 +1,6 @@
 // Shared projectile physics — the server simulates these authoritatively,
 // clients simulate the same equations locally for smooth visuals/prediction.
-import { makeRng } from './citylayout.js';
+import { makeRng, raycastCity } from './citylayout.js';
 
 export const GRAVITY = 9.8;          // m/s^2 — real gravity on projectiles
 export const RESPAWN_DELAY = 3.0;    // seconds until a killed player respawns
@@ -26,6 +26,7 @@ export const WEAPONS = {
     pellets: 1,
     spread: 0,
     recoil: 0.008,
+    pushback: 1.15,      // crisp rifle shoulder impulse (m/s)
     magSize: 30,
     maxReserve: 90,
     reloadTime: 1.25,
@@ -48,6 +49,7 @@ export const WEAPONS = {
     pellets: 7,
     spread: 0.072,
     recoil: 0.032,
+    pushback: 5.6,       // punchy Force-A-Nature scattergun blast!
     magSize: 6,
     maxReserve: 24,
     reloadTime: 1.45,
@@ -70,6 +72,7 @@ export const WEAPONS = {
     pellets: 1,
     spread: 0.022,
     recoil: 0.0052,
+    pushback: 0.65,      // light high-ROF submachine flutter
     magSize: 36,
     maxReserve: 108,
     reloadTime: 1.15,
@@ -93,6 +96,7 @@ export const WEAPONS = {
     pellets: 1,
     spread: 0,
     recoil: 0.042,
+    pushback: 6.8,       // scales with charge — massive electromagnetic kick at 100%!
     magSize: 5,
     maxReserve: 15,
     reloadTime: 1.5,
@@ -113,6 +117,7 @@ export const WEAPONS = {
     pellets: 1,
     spread: 0,
     recoil: 0.036,
+    pushback: 9.2,       // heavy rocket backblast — great for midair recoil-jumps!
     magSize: 3,
     maxReserve: 6,
     reloadTime: 1.65,
@@ -136,6 +141,7 @@ export const WEAPONS = {
     pellets: 1,
     spread: 0,
     recoil: 0.014,
+    pushback: 1.6,
   },
   flame: {
     name: 'HELLFIRE',
@@ -157,6 +163,7 @@ export const WEAPONS = {
     pellets: 1,
     spread: 0.055,
     recoil: 0.004,
+    pushback: 1.1,
   },
 };
 
@@ -231,6 +238,19 @@ export function makeInitialAmmo(stats = null) {
 export function railDamageForCharge(charge = 0.5) {
   const c = Math.max(0, Math.min(1, Number(charge) || 0));
   return Math.round(26 + c * 48); // 26 on quick tap → 74 at 100% full charge
+}
+
+// Per-weapon firing pushback impulse (m/s opposite the barrel direction),
+// scaled by Railgun charge and active Shard Card knockbackMult.
+export function weaponPushback(type, charge = null, stats = null) {
+  const w = WEAPONS[type];
+  const base = w?.pushback ?? 0;
+  if (base <= 0) return 0;
+  const chargeScale = type === 'rail'
+    ? (0.45 + 0.55 * Math.max(0, Math.min(1, charge === null || charge === undefined ? 0.5 : Number(charge) || 0)))
+    : 1;
+  const cardMult = stats?.knockbackMult ?? 1;
+  return base * chargeScale * cardMult;
 }
 
 export function projectileModsFor(type, stats, charge = null) {
@@ -395,12 +415,177 @@ function reflect(p, nx, ny, nz, restitution) {
   p.vz -= k * nz;
 }
 
+// Rotate unit vector (vx, vy, vz) toward unit vector (tx, ty, tz) by at most maxAngleRad.
+function rotateToward(vx, vy, vz, tx, ty, tz, maxAngleRad) {
+  if (maxAngleRad <= 1e-6) return [vx, vy, vz];
+  const dot = Math.max(-1, Math.min(1, vx * tx + vy * ty + vz * tz));
+  const ang = Math.acos(dot);
+  if (ang <= 1e-5) return [vx, vy, vz];
+  if (ang <= maxAngleRad) return [tx, ty, tz];
+  const sinA = Math.sin(ang);
+  if (sinA < 1e-6) return [vx, vy, vz];
+  const w0 = Math.sin(ang - maxAngleRad) / sinA;
+  const w1 = Math.sin(maxAngleRad) / sinA;
+  const nx = vx * w0 + tx * w1;
+  const ny = vy * w0 + ty * w1;
+  const nz = vz * w0 + tz * w1;
+  const nl = Math.hypot(nx, ny, nz) || 1;
+  return [nx / nl, ny / nl, nz / nl];
+}
+
+function rayHitsSphere(ox, oy, oz, dx, dy, dz, cx, cy, cz, r, maxT) {
+  const fx = ox - cx, fy = oy - cy, fz = oz - cz;
+  const b = fx * dx + fy * dy + fz * dz;
+  const c = fx * fx + fy * fy + fz * fz - r * r;
+  const disc = b * b - c;
+  if (disc < 0) return false;
+  const t = -b - Math.sqrt(disc);
+  return t >= 0.05 && t <= maxT;
+}
+
+// Subtle direct-fire aim assist (gentle bullet magnetism within a tight cone).
+// Never pulls through walls, never overrides an already on-body/headshot aim ray,
+// and skips splash/flame weapons so players can still freely aim rockets at feet or walls.
+export function applyAimAssist(city, origin, dir, type, targets, ownerId = null) {
+  if (!targets || type === 'rocket' || type === 'flame') return dir;
+  const dLen = Math.hypot(dir[0], dir[1], dir[2]);
+  if (dLen < 1e-6) return dir;
+  const dx = dir[0] / dLen, dy = dir[1] / dLen, dz = dir[2] / dLen;
+  const ox = origin[0], oy = origin[1], oz = origin[2];
+
+  const isRail = type === 'rail';
+  const maxConeRad = (isRail ? 2.6 : 3.6) * (Math.PI / 180);
+  const maxTurnRad = (isRail ? 1.15 : 1.75) * (Math.PI / 180);
+  const cosMaxCone = Math.cos(maxConeRad);
+  const maxRange = isRail ? 64 : 48;
+  const wRad = WEAPONS[type]?.radius || 0.12;
+
+  let bestAng = maxConeRad;
+  let bestDir = null;
+
+  for (const t of targets) {
+    if (!t || t.alive === false || (ownerId !== null && t.id === ownerId)) continue;
+    const dist = Math.hypot(t.x - ox, (t.y + 1.08) - oy, t.z - oz);
+    if (dist < 1.8 || dist > maxRange) continue;
+
+    // Preserve exact player aim if raw ray already hits head or torso (never pull headshots down!)
+    if (
+      rayHitsSphere(ox, oy, oz, dx, dy, dz, t.x, t.y + BODY.head.y, t.z, BODY.head.r + wRad, dist + 1) ||
+      rayHitsSphere(ox, oy, oz, dx, dy, dz, t.x, t.y + BODY.torso.y, t.z, BODY.torso.r + wRad, dist + 1)
+    ) {
+      return [dx, dy, dz];
+    }
+
+    // Pick whichever body anchor (upper chest or head) is closer to the player's crosshair ray
+    let tx = t.x - ox, ty = (t.y + 1.05) - oy, tz = t.z - oz;
+    let tl = Math.hypot(tx, ty, tz) || 1;
+    tx /= tl; ty /= tl; tz /= tl;
+    let dot = dx * tx + dy * ty + dz * tz;
+
+    let hx = t.x - ox, hy = (t.y + BODY.head.y) - oy, hz = t.z - oz;
+    const hl = Math.hypot(hx, hy, hz) || 1;
+    hx /= hl; hy /= hl; hz /= hl;
+    const hDot = dx * hx + dy * hy + dz * hz;
+    if (hDot > dot) {
+      tx = hx; ty = hy; tz = hz; tl = hl; dot = hDot;
+    }
+
+    if (dot < cosMaxCone) continue;
+    const ang = Math.acos(Math.min(1, Math.max(-1, dot)));
+    if (ang >= bestAng) continue;
+
+    // Require clear line-of-sight (never pull shots toward enemies behind cover)
+    if (city && raycastCity(city, ox, oy, oz, tx, ty, tz, Math.max(0.2, tl - 0.55))) continue;
+
+    bestAng = ang;
+    bestDir = [tx, ty, tz];
+  }
+
+  if (!bestDir) return [dx, dy, dz];
+  const tEdge = Math.max(0, Math.min(1, 1 - bestAng / maxConeRad));
+  const turn = Math.min(bestAng * 0.55, maxTurnRad * (0.45 + 0.55 * tEdge));
+  return rotateToward(dx, dy, dz, bestDir[0], bestDir[1], bestDir[2], turn);
+}
+
+// Subtle ricochet target-catching: after a specular bounce, gently steer toward the
+// nearest visible enemy within a natural reflection cone (never aggressive / never 180° homing).
+// Preserves exact post-bounce speed and returns true if steered.
+export function steerRicochet(city, p, nx, ny, nz, targets, surface = 'building') {
+  if (!targets || p.type === 'rocket' || p.type === 'flame') return false;
+  const speed = Math.hypot(p.vx, p.vy, p.vz);
+  if (speed < 2.0) return false;
+  const vxHat = p.vx / speed, vyHat = p.vy / speed, vzHat = p.vz / speed;
+
+  const isDeflector = surface === 'deflector';
+  const isChakram = p.type === 'chakram';
+  const isShotgun = p.type === 'shotgun';
+  const maxConeRad = (isChakram ? 24 : (isDeflector ? 22 : (isShotgun ? 14 : 18))) * (Math.PI / 180);
+  const maxTurnRad = (isChakram ? 13 : (isDeflector ? 12 : (isShotgun ? 7.5 : 10.5))) * (Math.PI / 180);
+  const cosMaxCone = Math.cos(maxConeRad);
+  const maxRange = isShotgun ? 24 : 36;
+  const minRange = 1.4;
+  const grav = p.gravity ?? WEAPONS[p.type]?.gravity ?? GRAVITY;
+
+  const sox = p.x + nx * 0.04;
+  const soy = p.y + ny * 0.04;
+  const soz = p.z + nz * 0.04;
+
+  let bestDist = Infinity;
+  let bestDot = -1;
+  let bestDir = null;
+
+  for (const t of targets) {
+    if (!t || t.alive === false || t.id === p.owner) continue;
+    const rawDx = t.x - p.x;
+    const rawDy = (t.y + 1.02) - p.y;
+    const rawDz = t.z - p.z;
+    const dist = Math.hypot(rawDx, rawDy, rawDz);
+    if (dist < minRange || dist > maxRange || dist >= bestDist) continue;
+
+    // Gentle gravity drop lead so arcing bullets don't dip below the target's knees
+    const flightT = dist / Math.max(speed, 10);
+    const gravLift = Math.min(1.35, 0.5 * Math.max(0, grav) * flightT * flightT);
+    const aimDx = rawDx;
+    const aimDy = rawDy + gravLift;
+    const aimDz = rawDz;
+    const aimLen = Math.hypot(aimDx, aimDy, aimDz) || 1;
+    const tx = aimDx / aimLen, ty = aimDy / aimLen, tz = aimDz / aimLen;
+
+    // Never bend back into or along the wall/floor we just bounced off
+    if (tx * nx + ty * ny + tz * nz <= 0.14) continue;
+
+    const dot = vxHat * tx + vyHat * ty + vzHat * tz;
+    if (dot < cosMaxCone) continue;
+
+    // Require clear line-of-sight from the bounce point to the player
+    if (city && raycastCity(city, sox, soy, soz, tx, ty, tz, Math.max(0.2, dist - 0.55))) continue;
+
+    bestDist = dist;
+    bestDot = dot;
+    bestDir = [tx, ty, tz];
+  }
+
+  if (!bestDir) return false;
+  const ang = Math.acos(Math.min(1, Math.max(-1, bestDot)));
+  if (ang <= 1e-4) return false;
+
+  const edgeFrac = ang / maxConeRad;
+  const tEdge = Math.max(0, Math.min(1, 1 - edgeFrac));
+  const turn = Math.min(ang * (0.88 - 0.30 * edgeFrac), maxTurnRad * (0.55 + 0.45 * tEdge));
+  const [rx, ry, rz] = rotateToward(vxHat, vyHat, vzHat, bestDir[0], bestDir[1], bestDir[2], turn);
+  p.vx = rx * speed;
+  p.vy = ry * speed;
+  p.vz = rz * speed;
+  return true;
+}
+
 // Advance one substep of `dt` and resolve world collisions (buildings + ground).
+// Optional `targets` enables subtle ricochet steering toward the nearest visible enemy.
 // Sets p.dead = true when the projectile is finished. Returns:
 //   null                                  → still flying, no impact
-//   { kind: 'bounce', surface, x, y, z, nx, ny, nz } → ricocheted, still flying
+//   { kind: 'bounce', surface, x, y, z, nx, ny, nz, steered } → ricocheted, still flying
 //   { kind: 'building' | 'ground' | 'expire', x, y, z } → dead
-export function advanceProjectile(city, p, dt) {
+export function advanceProjectile(city, p, dt, targets = null) {
   const w = WEAPONS[p.type];
   if (!stepProjectile(p, dt)) {
     p.dead = true;
@@ -417,9 +602,11 @@ export function advanceProjectile(city, p, dt) {
     p.z += b.nz * (b.depth + 0.002);
     if (p.bounces < maxB) {
       // 45° steel deflector panels reflect bullets cleanly with high-energy spark conservation!
+      const surface = b.deflector ? 'deflector' : 'building';
       reflect(p, b.nx, b.ny, b.nz, b.deflector ? Math.max(w.restitution, 0.98) : w.restitution);
       p.bounces++;
-      return { kind: 'bounce', surface: b.deflector ? 'deflector' : 'building', x: p.x, y: p.y, z: p.z, nx: b.nx, ny: b.ny, nz: b.nz };
+      const steered = targets ? steerRicochet(city, p, b.nx, b.ny, b.nz, targets, surface) : false;
+      return { kind: 'bounce', surface, x: p.x, y: p.y, z: p.z, nx: b.nx, ny: b.ny, nz: b.nz, steered };
     }
     p.dead = true;
     return { kind: 'building', x: p.x, y: p.y, z: p.z };
@@ -434,7 +621,8 @@ export function advanceProjectile(city, p, dt) {
       p.vx *= w.groundFriction;
       p.vz *= w.groundFriction;
       p.bounces++;
-      return { kind: 'bounce', surface: 'ground', x: p.x, y: 0, z: p.z, nx: 0, ny: 1, nz: 0 };
+      const steered = targets ? steerRicochet(city, p, 0, 1, 0, targets, 'ground') : false;
+      return { kind: 'bounce', surface: 'ground', x: p.x, y: 0, z: p.z, nx: 0, ny: 1, nz: 0, steered };
     }
     p.dead = true;
     return { kind: 'ground', x: p.x, y: 0, z: p.z };

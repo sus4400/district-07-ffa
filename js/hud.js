@@ -887,8 +887,9 @@ export class Hud {
     }
   }
 
-  setGrappleReady(ready, active, surface = null) {
-    const key = `${ready}|${active}|${surface}`;
+  setGrappleReady(ready, active, surface = null, dist = 0, nearRoof = false) {
+    const dm = ready ? Math.round(dist) : 0;
+    const key = `${ready}|${active}|${surface}|${dm}|${nearRoof}`;
     if (this._last.grapKey === key) return;
     this._last.grapKey = key;
     if (this.crosshairEl) {
@@ -897,9 +898,9 @@ export class Hud {
     }
     if (this.grapEl && !active) {
       this.grapEl.classList.toggle('ready', !!ready);
-      const tag = surface === 'ground' ? 'GROUND' : 'BUILDING';
+      const tag = surface === 'ground' ? 'GROUND' : (nearRoof ? 'LEDGE' : 'WALL');
       this.grapEl.innerHTML = ready
-        ? `GRAPPLE <b>E</b> · LOCKED (${tag})`
+        ? `GRAPPLE <b>E</b> · ${tag} ${dm}m`
         : 'GRAPPLE <b>E</b> · AIM AT SURFACE';
     }
   }
@@ -922,8 +923,8 @@ export class Hud {
     el.classList.toggle('on', !!state);
     if (state) el.classList.remove('ready');
     if (state === 'flying') el.textContent = 'GRAPPLE · LAUNCHING';
-    else if (state === 'pull') el.textContent = 'REELING · SPACE TO LAUNCH';
-    else if (state === 'cling') el.textContent = 'CLUNG · SPACE TO LEAP';
+    else if (state === 'pull') el.textContent = 'SLINGSHOT · A/D SWING · SPACE VAULT';
+    else if (state === 'cling') el.textContent = 'ANCHORED · SPACE TO VAULT';
     else el.innerHTML = 'GRAPPLE <b>E</b> · AIM AT SURFACE';
   }
 

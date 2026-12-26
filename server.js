@@ -612,6 +612,12 @@ let lastSnap = 0;
 setInterval(() => {
   const t = now();
 
+  // Collect alive players once per tick for subtle ricochet target-catching & hit tests
+  const alivePlayers = [];
+  for (const pl of players.values()) {
+    if (pl.joined && pl.alive) alivePlayers.push(pl);
+  }
+
   // projectiles — substepped so fast bullets can't tunnel through bodies or walls.
   // Bullets ricochet off buildings/ground (shared advanceProjectile); rockets explode.
   for (const [id, p] of [...projectiles]) {
@@ -621,8 +627,17 @@ setInterval(() => {
     const sub = TICK / total;
 
     for (let s = 0; s < total; s++) {
-      const ev = advanceProjectile(city, p, sub);
-      if (ev && ev.kind === 'bounce') continue; // ricochet, still in flight
+      const ev = advanceProjectile(city, p, sub, alivePlayers);
+      if (ev && ev.kind === 'bounce') {
+        if (ev.steered) {
+          broadcast({
+            t: 'ric', id,
+            x: +p.x.toFixed(3), y: +p.y.toFixed(3), z: +p.z.toFixed(3),
+            vx: +p.vx.toFixed(2), vy: +p.vy.toFixed(2), vz: +p.vz.toFixed(2),
+          });
+        }
+        continue; // ricochet, still in flight
+      }
 
       if (p.dead) {
         projectiles.delete(id);

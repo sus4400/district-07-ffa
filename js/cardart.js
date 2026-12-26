@@ -1,5 +1,5 @@
 // FragPunk-style Punk-Zine / Pop-Art Shard Card Artwork Renderer.
-// Renders bespoke, layered graphic-novel illustrations for all 18 cards (14 Personal + 4 Arena Mutators)
+// Renders bespoke, layered graphic-novel illustrations for all 24 cards (18 Personal + 6 Arena Mutators)
 // using bold comic ink outlines, halftone dot patterns, starbursts, and risograph palettes.
 // Shared by BOTH the 2D Card Draft / HUD thumbnails AND the 3D in-game card-breaking CanvasTexture!
 
@@ -21,11 +21,17 @@ const PALETTES = {
   blitz_slide:    { bg: '#102424', mid: '#1cc7b3', pop: '#ff823a', ink: '#0e1015', paper: '#f5efe2' },
   triple_jump:    { bg: '#121d33', mid: '#3a86ff', pop: '#e8ff47', ink: '#0e1015', paper: '#f5efe2' },
   spec_surge:     { bg: '#21190e', mid: '#e88b23', pop: '#5effa1', ink: '#0e1015', paper: '#f5efe2' },
+  recoil_jet:     { bg: '#29150b', mid: '#ff6b35', pop: '#fff04d', ink: '#0e1015', paper: '#f5efe2' },
+  heavy_anchor:   { bg: '#161c24', mid: '#5a7088', pop: '#b8d8f0', ink: '#0e1015', paper: '#f5efe2' },
+  berserker:      { bg: '#260c14', mid: '#d92b4b', pop: '#ffcf48', ink: '#0e1015', paper: '#f5efe2' },
+  slingshot:      { bg: '#0e241f', mid: '#2ec99b', pop: '#e9f542', ink: '#0e1015', paper: '#f5efe2' },
   // Global Arena Mutators (dark obsidian + high-voltage foil)
   arena_lowgrav:  { bg: '#0c162b', mid: '#3b82ff', pop: '#7cf7ff', ink: '#090b10', paper: '#e9f542' },
   arena_storm:    { bg: '#0e1121', mid: '#7889e8', pop: '#f6ff70', ink: '#090b10', paper: '#e9f542' },
   arena_ricochet: { bg: '#211708', mid: '#f5b027', pop: '#ff5252', ink: '#090b10', paper: '#e9f542' },
   arena_turbo:    { bg: '#240c0e', mid: '#ff3b47', pop: '#ffe53b', ink: '#090b10', paper: '#e9f542' },
+  arena_kickback: { bg: '#241208', mid: '#ff7a29', pop: '#fff04d', ink: '#090b10', paper: '#e9f542' },
+  arena_titan:    { bg: '#0f1a2e', mid: '#4b83d9', pop: '#ffcf48', ink: '#090b10', paper: '#e9f542' },
 };
 
 const CARD_NUM = {
@@ -33,7 +39,9 @@ const CARD_NUM = {
   overclock: '05', ricochet: '06', big_boom: '07', winch: '08',
   high_vel: '09', vampire: '10', double_tap: '11', blitz_slide: '12',
   triple_jump: '13', spec_surge: '14',
+  recoil_jet: '15', heavy_anchor: '16', berserker: '17', slingshot: '18',
   arena_lowgrav: 'A1', arena_storm: 'A2', arena_ricochet: 'A3', arena_turbo: 'A4',
+  arena_kickback: 'A5', arena_titan: 'A6',
 };
 
 export function cardNumber(id) {
@@ -590,7 +598,103 @@ function drawIllustration(g, id, P) {
       break;
     }
 
-    // ==================== 4 ARENA MUTATOR CARDS ====================
+    case 'recoil_jet': {
+      // Backblast Jets: Double-barrel shotgun firing downward as a comic jetpack!
+      drawSunburst(g, 130, 150, 210, 14, P.mid, '#5e1d0b');
+      drawHalftone(g, 0, 0, 260, 195, 'rgba(14,16,21,0.32)', 9, 2.4, 'top');
+      // Blazing thrust plume blasting downward
+      drawBolt(g, [[82, 118], [52, 192], [102, 166], [130, 194], [158, 166], [208, 192], [178, 118]], P.pop, 4.5, P.ink);
+      drawBolt(g, [[104, 118], [88, 168], [130, 152], [172, 168], [156, 118]], '#ffffff', 3.5, P.ink);
+      // Upward propulsion chevrons on sides
+      for (const [cx, cy] of [[42, 74], [218, 74]]) {
+        drawBolt(g, [[cx, cy - 28], [cx + 22, cy - 2], [cx + 10, cy - 2], [cx, cy - 14], [cx - 10, cy - 2], [cx - 22, cy - 2]], P.pop, 3.5, P.ink);
+      }
+      // Twin inverted thruster barrels pointing straight down
+      g.beginPath(); g.roundRect(92, 26, 32, 92, 6); inkStroke(g, '#2d3748', 4.5, P.ink);
+      g.beginPath(); g.roundRect(136, 26, 32, 92, 6); inkStroke(g, '#2d3748', 4.5, P.ink);
+      g.beginPath(); g.roundRect(84, 52, 92, 26, 4); inkStroke(g, P.mid, 4, P.ink);
+      g.beginPath(); g.roundRect(88, 102, 84, 18, 4); inkStroke(g, '#e4edf7', 4, P.ink);
+      drawStarburst(g, 130, 126, 9, 34, 15, '#ffffff', P.ink, 3);
+      break;
+    }
+
+    case 'heavy_anchor': {
+      // Iron Stance: Massive bolted industrial steel anchor & shockwave damper plate!
+      g.fillStyle = '#151c26'; g.fillRect(0, 0, 260, 195);
+      drawHazardStripes(g, 0, 160, 260, 35, '#5a7088', '#0e1015', 16);
+      drawHalftone(g, 0, 0, 260, 160, 'rgba(184,216,240,0.18)', 10, 2.4, 'top');
+      // Heavy steel anchor silhouette locked into the ground
+      g.beginPath(); g.arc(130, 42, 22, 0, Math.PI * 2); inkStroke(g, P.pop, 4.5, P.ink);
+      g.beginPath(); g.arc(130, 42, 10, 0, Math.PI * 2); inkStroke(g, '#151c26', 3.5, P.ink);
+      // Crossbar & shaft
+      g.beginPath(); g.roundRect(80, 62, 100, 18, 4); inkStroke(g, '#d8e3ee', 4.5, P.ink);
+      g.beginPath(); g.roundRect(118, 56, 24, 96, 4); inkStroke(g, '#9fb5ca', 4.5, P.ink);
+      // Twin curved flukes gripping steel floor
+      drawBolt(g, [
+        [52, 114], [74, 104], [84, 136], [130, 148], [176, 136], [186, 104], [208, 114],
+        [192, 158], [130, 174], [68, 158],
+      ], '#e6eef7', 4.5, P.ink);
+      // Zero-recoil crosshair locked dead-center
+      g.beginPath(); g.arc(130, 106, 28, 0, Math.PI * 2);
+      g.strokeStyle = P.pop; g.lineWidth = 4; g.stroke();
+      g.beginPath(); g.moveTo(92, 106); g.lineTo(168, 106); g.moveTo(130, 68); g.lineTo(130, 144);
+      g.strokeStyle = P.pop; g.lineWidth = 3; g.stroke();
+      break;
+    }
+
+    case 'berserker': {
+      // Bloodlust: Feral crimson comic oni-visor mask with blazing gold eyes & slash marks!
+      drawSunburst(g, 130, 96, 200, 16, P.mid, '#380913');
+      // 3 diagonal comic claw slashes across background
+      for (let i = 0; i < 3; i++) {
+        const ox = 28 + i * 26;
+        drawBolt(g, [[ox, 16], [ox + 20, 16], [ox + 150, 178], [ox + 126, 178]], 'rgba(14,16,21,0.55)', 0);
+      }
+      // Jagged Oni / Berserker Combat Mask
+      drawBolt(g, [
+        [130, 22], [190, 48], [196, 112], [166, 166], [130, 178], [94, 166], [64, 112], [70, 48],
+      ], '#1b1d26', 5, P.ink);
+      // Sharp crimson horn crests
+      drawBolt(g, [[74, 58], [40, 18], [98, 40]], P.mid, 4.5, P.ink);
+      drawBolt(g, [[186, 58], [220, 18], [162, 40]], P.mid, 4.5, P.ink);
+      // Blazing angry angled eyes
+      drawBolt(g, [[82, 74], [122, 88], [116, 104], [80, 94]], P.pop, 3.5, P.ink);
+      drawBolt(g, [[178, 74], [138, 88], [144, 104], [180, 94]], P.pop, 3.5, P.ink);
+      // Fanged respirator grin
+      g.beginPath(); g.roundRect(92, 122, 76, 30, 6); inkStroke(g, P.mid, 4, P.ink);
+      for (const fx of [100, 118, 136, 154]) {
+        drawBolt(g, [[fx, 122], [fx + 6, 142], [fx + 12, 122]], '#ffffff', 2.5, P.ink);
+      }
+      break;
+    }
+
+    case 'slingshot': {
+      // Apex Sling: Curved high-G grapple pendulum swing arc whipping past a skyscraper!
+      g.fillStyle = '#0d221e'; g.fillRect(0, 0, 260, 195);
+      drawHalftone(g, 0, 0, 260, 195, 'rgba(46,201,155,0.28)', 10, 2.5, 'bottom');
+      // Sweeping pendulum swing arc trail!
+      g.beginPath();
+      g.arc(196, 36, 146, Math.PI * 0.56, Math.PI * 0.96);
+      g.strokeStyle = P.ink; g.lineWidth = 22; g.lineCap = 'round'; g.stroke();
+      g.strokeStyle = P.pop; g.lineWidth = 12; g.stroke();
+      g.strokeStyle = '#ffffff'; g.lineWidth = 4; g.stroke();
+      // Taut diagonal tether line from anchor (196, 36) to swinging runner (86, 134)
+      g.beginPath(); g.moveTo(196, 36); g.lineTo(86, 134);
+      g.strokeStyle = P.ink; g.lineWidth = 10; g.stroke();
+      g.strokeStyle = P.mid; g.lineWidth = 5; g.stroke();
+      // Anchor claw & impact starburst top-right
+      drawStarburst(g, 196, 36, 8, 28, 12, P.pop, P.ink, 3.5);
+      g.beginPath(); g.arc(196, 36, 11, 0, Math.PI * 2); inkStroke(g, '#ffffff', 3.5, P.ink);
+      // Stylized launching arrowhead runner riding the arc!
+      g.save();
+      g.translate(86, 134); g.rotate(-0.62);
+      drawBolt(g, [[40, 0], [-24, -22], [-10, 0], [-24, 22]], '#f5efe2', 4.5, P.ink);
+      drawBolt(g, [[24, 0], [-14, -12], [-6, 0], [-14, 12]], P.mid, 2.5, P.ink);
+      g.restore();
+      break;
+    }
+
+    // ==================== 6 ARENA MUTATOR CARDS ====================
     case 'arena_lowgrav': {
       // Zero-G District: Skyscrapers torn loose & floating upside down in space!
       g.fillStyle = '#091224'; g.fillRect(0, 0, 260, 195);
@@ -692,6 +796,35 @@ function drawIllustration(g, id, P) {
       // Giant flaming double forward-chevron speed symbol!
       drawBolt(g, [[46, 36], [122, 98], [46, 160], [88, 160], [164, 98], [88, 36]], P.pop, 5, P.ink);
       drawBolt(g, [[122, 36], [198, 98], [122, 160], [164, 160], [240, 98], [164, 36]], '#ffffff', 5, P.ink);
+      break;
+    }
+
+    case 'arena_kickback': {
+      // Newton Chaos: Equal-and-opposite twin cannon blast shockwaves blasting apart!
+      drawSunburst(g, 130, 98, 200, 16, P.mid, '#381506');
+      drawStarburst(g, 130, 98, 12, 76, 42, P.pop, P.ink, 4.5);
+      // Giant opposing action/reaction arrows bursting left & right!
+      drawBolt(g, [[16, 98], [76, 48], [76, 76], [122, 76], [122, 120], [76, 120], [76, 148]], '#ffffff', 4.5, P.ink);
+      drawBolt(g, [[244, 98], [184, 48], [184, 76], [138, 76], [138, 120], [184, 120], [184, 148]], '#ff3b47', 4.5, P.ink);
+      // Center atomic impulse core
+      g.beginPath(); g.arc(130, 98, 22, 0, Math.PI * 2); inkStroke(g, '#14171f', 4.5, P.ink);
+      g.beginPath(); g.arc(130, 98, 10, 0, Math.PI * 2); inkStroke(g, P.pop, 3, P.ink);
+      break;
+    }
+
+    case 'arena_titan': {
+      // Heavy Metal: Armored titan steel fortress skyline + massive downward gravity chevron!
+      g.fillStyle = '#0e182b'; g.fillRect(0, 0, 260, 195);
+      drawHazardStripes(g, 0, 0, 260, 22, P.pop, '#0e1015', 14);
+      drawHalftone(g, 0, 22, 260, 173, 'rgba(75,131,217,0.32)', 10, 2.5, 'bottom');
+      // Armored steel hexagon core shield
+      drawBolt(g, [[130, 32], [202, 66], [202, 134], [130, 174], [58, 134], [58, 66]], '#263957', 5, P.ink);
+      drawBolt(g, [[130, 48], [186, 74], [186, 126], [130, 158], [74, 126], [74, 74]], P.mid, 4, P.ink);
+      // Bold glowing '+50% HP' steel cross & twin gravity bars
+      g.beginPath(); g.rect(116, 70, 28, 68); g.rect(96, 90, 68, 28); inkStroke(g, P.pop, 4, P.ink);
+      for (const [rx, ry] of [[86, 78], [174, 78], [86, 124], [174, 124]]) {
+        g.beginPath(); g.arc(rx, ry, 5, 0, Math.PI * 2); inkStroke(g, '#ffffff', 2.5, P.ink);
+      }
       break;
     }
 

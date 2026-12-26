@@ -9,7 +9,7 @@ import {
 } from '../shared/citylayout.js';
 import {
   WEAPONS, PRIMARY_WEAPONS, BODY, RESPAWN_DELAY,
-  makeProjectile, makeInitialAmmo, projectileModsFor, expandShotDirs, advanceProjectile,
+  makeProjectile, makeInitialAmmo, projectileModsFor, expandShotDirs, advanceProjectile, applyAimAssist, weaponPushback,
 } from '../shared/ballistics.js';
 import {
   CARDS, MAX_CARDS, CARD_MAP, computeStats, sanitizeCardIds, sanitizeArenaCard, dealCards, dealArenaCard,
@@ -168,15 +168,15 @@ const wallRun = {
   lastNx: 0, lastNz: 0,
 };
 
-// Rigid grappling hook tuning (buildings + ground!)
+// Upgraded kinetic slingshot grappling hook (buildings, ledges & ground!)
 const GR = {
   range: 68,
-  hookSpeed: 245,
-  reelSpeed: 26,
-  pullGravity: 9.5,
-  reach: 2.0,
-  cooldown: 0.2,
-  swingSteer: 19,
+  hookSpeed: 285,
+  reelSpeed: 28.5,
+  pullGravity: 8.6,
+  reach: 2.1,
+  cooldown: 0.16,
+  swingSteer: 24,
 };
 const grapple = {
   state: 'idle',      // idle | flying | pull | cling
@@ -185,29 +185,47 @@ const grapple = {
   nx: 0, ny: 0, nz: 1,
   ox: 0, oy: 0, oz: 0,
   len: 0, ropeLen: 0, travel: 0, cool: 0,
+  pullTime: 0,
   nearRoof: false,
   canLock: false,
   lockSurface: null,
+  lockDist: 0,
+  lockRoof: false,
 };
 
 const _rv1 = new THREE.Vector3(), _rv2 = new THREE.Vector3(), _rv3 = new THREE.Vector3();
 const _UP = new THREE.Vector3(0, 1, 0);
 const ropeGeo = new THREE.CylinderGeometry(1, 1, 1, 6, 1, true);
-const hookGeo = new THREE.OctahedronGeometry(1, 0);
+const clawBodyGeo = new THREE.CylinderGeometry(0.055, 0.08, 0.24, 6);
+const clawProngGeo = new THREE.ConeGeometry(0.032, 0.22, 4);
+const clawRingGeo = new THREE.TorusGeometry(0.11, 0.018, 6, 14);
 
 function makeRope(colorHex) {
-  const mat = new THREE.MeshStandardMaterial({ color: 0xd8dce2, roughness: 0.45, metalness: 0.65 });
-  const hookMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.35, metalness: 0.45 });
+  const mat = new THREE.MeshStandardMaterial({ color: 0xe2e7ee, roughness: 0.38, metalness: 0.72, emissive: colorHex, emissiveIntensity: 0.18 });
+  const hookMat = new THREE.MeshStandardMaterial({ color: 0x262d38, roughness: 0.35, metalness: 0.8 });
+  const accentMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.28, metalness: 0.35, emissive: colorHex, emissiveIntensity: 0.85 });
   const group = new THREE.Group();
   group.visible = false;
   const mesh = new THREE.Mesh(ropeGeo, mat);
-  const hook = new THREE.Mesh(hookGeo, hookMat);
+  const claw = new THREE.Group();
+  const body = new THREE.Mesh(clawBodyGeo, hookMat);
+  const ring = new THREE.Mesh(clawRingGeo, accentMat);
+  ring.rotation.x = Math.PI / 2;
+  claw.add(body, ring);
+  for (let i = 0; i < 3; i++) {
+    const a = (i * Math.PI * 2) / 3;
+    const prong = new THREE.Mesh(clawProngGeo, hookMat);
+    prong.position.set(Math.cos(a) * 0.095, -0.04, Math.sin(a) * 0.095);
+    prong.rotation.z = Math.cos(a) * 0.75;
+    prong.rotation.x = -Math.sin(a) * 0.75;
+    claw.add(prong);
+  }
   mesh.frustumCulled = false;
-  hook.frustumCulled = false;
-  group.add(mesh, hook);
+  claw.traverse((o) => { o.frustumCulled = false; });
+  group.add(mesh, claw);
   scene.add(group);
   return {
-    setColor(hex) { hookMat.color.set(hex); },
+    setColor(hex) { accentMat.color.set(hex); accentMat.emissive.set(hex); mat.emissive.set(hex); },
     set(ax, ay, az, bx, by, bz, r = 0.022) {
       _rv1.set(ax, ay, az); _rv2.set(bx, by, bz);
       _rv3.subVectors(_rv2, _rv1);
@@ -217,12 +235,13 @@ function makeRope(colorHex) {
       _rv3.divideScalar(len);
       mesh.quaternion.setFromUnitVectors(_UP, _rv3);
       mesh.scale.set(r, len, r);
-      hook.position.copy(_rv2);
-      hook.scale.setScalar(r * 4.5);
+      claw.position.copy(_rv2);
+      claw.quaternion.setFromUnitVectors(_UP, _rv3);
+      claw.scale.setScalar(Math.max(0.75, r / 0.021));
       group.visible = true;
     },
     hide() { group.visible = false; },
-    dispose() { group.removeFromParent(); mat.dispose(); hookMat.dispose(); },
+    dispose() { group.removeFromParent(); mat.dispose(); hookMat.dispose(); accentMat.dispose(); },
   };
 }
 
@@ -611,13 +630,16 @@ canvas.addEventListener('mousedown', (e) => {
   else if (e.button === 2) { fireRocketHeld = true; tryFire('rocket'); }
 });
 
+const aimAssist = { friction: 0 };
+
 window.addEventListener('mousemove', (e) => {
+  const sensScale = 1 - 0.22 * aimAssist.friction;
   if (pointerLocked) {
     const dx = e.movementX || 0;
     const dy = e.movementY || 0;
     if (Math.abs(dx) > 180 || Math.abs(dy) > 180) return;
-    cam.yaw -= dx * CAM.sensX;
-    cam.pitch = clamp(cam.pitch + dy * CAM.sensY, CAM.minPitch, CAM.maxPitch);
+    cam.yaw -= dx * CAM.sensX * sensScale;
+    cam.pitch = clamp(cam.pitch + dy * CAM.sensY * sensScale, CAM.minPitch, CAM.maxPitch);
     cam.lookDx = dx;
     cam.lookDy = dy;
     return;
@@ -625,8 +647,8 @@ window.addEventListener('mousemove', (e) => {
   if (!dragOrbit) return;
   const dx = e.clientX - dragX, dy = e.clientY - dragY;
   dragX = e.clientX; dragY = e.clientY;
-  cam.yaw -= dx * 0.0038;
-  cam.pitch = clamp(cam.pitch + dy * 0.0032, CAM.minPitch, CAM.maxPitch);
+  cam.yaw -= dx * 0.0038 * sensScale;
+  cam.pitch = clamp(cam.pitch + dy * 0.0032 * sensScale, CAM.minPitch, CAM.maxPitch);
   cam.lookDx = dx;
   cam.lookDy = dy;
 });
@@ -884,6 +906,14 @@ function handleMessage(msg) {
           r.weapon = p.type === 'rocket' ? 'rocket' : 'gun';
           if (r.char3d) r.char3d.flashFire(r.weapon);
         }
+      }
+      break;
+    }
+    case 'ric': {
+      const p = projectiles.get(msg.id);
+      if (p) {
+        p.x = msg.x; p.y = msg.y; p.z = msg.z;
+        p.vx = msg.vx; p.vy = msg.vy; p.vz = msg.vz;
       }
       break;
     }
@@ -1330,6 +1360,9 @@ function tryUseSpecialist() {
   const fwdDot = dl > 1e-4 ? (dx * _camFwd.x + dy * _camFwd.y + dz * _camFwd.z) / dl : -1;
   if (dl < 1.5 || fwdDot < 0.35) { dx = _camFwd.x; dy = _camFwd.y; dz = _camFwd.z; }
   else { dx /= dl; dy /= dl; dz /= dl; }
+  if (sp.id === 'chakram' || sp.id === 'skull') {
+    [dx, dy, dz] = applyAimAssist(city, [_muzzle.x, _muzzle.y, _muzzle.z], [dx, dy, dz], sp.id === 'chakram' ? 'chakram' : 'gun', remotes.values(), myId);
+  }
 
   viewModel.kick(sp.id);
   hud.kickCrosshair(sp.id === 'ragnarok' ? 1.8 : 0.9);
@@ -1343,6 +1376,7 @@ function tryUseSpecialist() {
   } else if (sp.id === 'skull') {
     sfx.skullBeam(1);
     cam.recoilPitch = Math.max(-0.06, cam.recoilPitch - 0.004);
+    applyWeaponPushback('gun', dx, dy, dz, null, 0.72);
   } else if (sp.id === 'chakram' || sp.id === 'hellfire') {
     const pType = sp.id === 'chakram' ? 'chakram' : 'flame';
     shotId = nextShotId++;
@@ -1354,6 +1388,7 @@ function tryUseSpecialist() {
     effects.muzzleFlash(_muzzle.x, _muzzle.y, _muzzle.z, sp.accent, pType === 'flame');
     playWeaponSfx(pType, 1);
     cam.recoilPitch = Math.max(-0.08, cam.recoilPitch - (pType === 'chakram' ? 0.015 : 0.004));
+    applyWeaponPushback(pType, dx, dy, dz);
   }
 
   send({
@@ -1459,6 +1494,39 @@ function getAimPoint(out = _aim, includePlayers = true) {
   return out;
 }
 
+// Apply Newtonian firing pushback impulse opposite the shot vector!
+// Heavier weapons (Scattergun, charged Railgun, Rocket Launcher) kick noticeably harder,
+// and shooting downward/backward mid-air (or on the ground with heavy weapons) enables recoil-jumps!
+function applyWeaponPushback(type, dx, dy, dz, charge = null, scaleOverride = 1) {
+  if (!local.alive || grapple.state === 'cling') return;
+  const imp = weaponPushback(type, charge, local.stats) * scaleOverride;
+  if (imp <= 0.01) return;
+
+  const airborne = !local.onGround || local.sliding || wallRun.active;
+  const hScale = airborne ? 1.0 : 0.58;
+  local.vx -= dx * imp * hScale;
+  local.vz -= dz * imp * hScale;
+
+  // Vertical impulse: full lift while airborne, or pop cleanly off the floor if blasting straight down!
+  const upKick = -dy * imp;
+  if (airborne) {
+    local.vy = clamp(local.vy + upKick * 0.92, -26, 22);
+  } else if (upKick > 3.0) {
+    local.vy = Math.max(local.vy, upKick * 0.88);
+    local.onGround = false;
+    local.sliding = false;
+  }
+
+  // Soft ceiling on horizontal recoil speed so stacked impulse cards feel fast & controllable
+  const maxRecoilSpd = 28 * Math.max(1, local.stats?.moveMult || 1);
+  const hSpd = Math.hypot(local.vx, local.vz);
+  if (hSpd > maxRecoilSpd) {
+    const s = maxRecoilSpd / hSpd;
+    local.vx *= s;
+    local.vz *= s;
+  }
+}
+
 function tryFire(type, railCharge = null) {
   if (!joined || !local.alive || draftOpen) return;
   const w = WEAPONS[type];
@@ -1525,6 +1593,8 @@ function tryFire(type, railCharge = null) {
   } else {
     dx /= dl; dy /= dl; dz /= dl;
   }
+  // Subtle direct-fire aim assist (gentle magnetism within a tight cone; skips rockets)
+  [dx, dy, dz] = applyAimAssist(city, [_muzzle.x, _muzzle.y, _muzzle.z], [dx, dy, dz], type, remotes.values(), myId);
 
   const shotId = nextShotId++;
   const col = CHARACTERS[local.char].accent;
@@ -1552,6 +1622,12 @@ function tryFire(type, railCharge = null) {
   const baseKick = (w.recoil || 0.01) * chargeRecoil;
   cam.recoilPitch = Math.max(-0.14, cam.recoilPitch - baseKick * local.stats.recoilMult);
 
+  // Physical recoil pushback opposite the shot vector (scaled by weapon & charge!)
+  applyWeaponPushback(type, dx, dy, dz, chargeVal);
+  if (type === 'rocket' || type === 'shotgun' || (type === 'rail' && (chargeVal || 0.5) > 0.6)) {
+    shake = Math.max(shake, type === 'rocket' ? 0.16 : 0.09);
+  }
+
   send({
     t: 'fire', type, shotId, charge: chargeVal,
     px: _muzzle.x, py: _muzzle.y, pz: _muzzle.z,
@@ -1562,39 +1638,85 @@ function tryFire(type, railCharge = null) {
   if (a && a.mag === 0 && a.res > 0) startReload(type);
 }
 
-// ---------------------------------------------------------------- rigid grapple (buildings + ground!)
+// ---------------------------------------------------------------- improved kinetic slingshot grapple (buildings, ledges & ground!)
+function isNearRoofEdge(hit) {
+  if (!hit || hit.surface !== 'building') return false;
+  if (hit.ny > 0.5) return true;
+  for (const b of city.buildings) {
+    if (hit.x >= b.x - b.w / 2 - 0.35 && hit.x <= b.x + b.w / 2 + 0.35 &&
+        hit.z >= b.z - b.d / 2 - 0.35 && hit.z <= b.z + b.d / 2 + 0.35 &&
+        Math.abs(hit.y - b.h) < 2.6) {
+      return true;
+    }
+  }
+  return false;
+}
+
+const _gCamRight = new THREE.Vector3();
+const _gCamUp = new THREE.Vector3();
+const _gProbeOffsets = [
+  [0, -0.045], [0, -0.085], [-0.045, -0.03], [0.045, -0.03], [-0.055, 0.02], [0.055, 0.02],
+];
+
 function findGrappleTarget(out = _aim) {
-  const hit = getAimPoint(out, false);
-  if (!hit.hit || (hit.surface !== 'building' && hit.surface !== 'ground')) return null;
   const hx = local.x, hy = local.y + 1.2, hz = local.z;
   const maxRange = GR.range * local.stats.grappleRangeMult;
-  const range = Math.hypot(hit.x - hx, hit.y - hy, hit.z - hz);
-  if (range < 1.8 || range > maxRange) return null;
-  return { hit, range };
+
+  const hit = getAimPoint(out, false);
+  if (hit.hit && (hit.surface === 'building' || hit.surface === 'ground')) {
+    const range = Math.hypot(hit.x - hx, hit.y - hy, hit.z - hz);
+    if (range >= 1.8 && range <= maxRange) {
+      return { hit, range, nearRoof: isNearRoofEdge(hit) };
+    }
+  }
+
+  // Ledge-magnet fallback: when aiming just past a rooftop parapet or building edge,
+  // fan 6 tight rays around the crosshair so mid-air rooftop grapples snap cleanly!
+  camera.getWorldDirection(_camFwd);
+  _gCamRight.crossVectors(_camFwd, _UP);
+  if (_gCamRight.lengthSq() < 1e-4) _gCamRight.set(1, 0, 0);
+  else _gCamRight.normalize();
+  _gCamUp.crossVectors(_gCamRight, _camFwd).normalize();
+
+  const cp = camera.position;
+  const startOff = fpsMode ? 0.12 : (cam.curDist + 0.35);
+  const ox = cp.x + _camFwd.x * startOff;
+  const oy = cp.y + _camFwd.y * startOff;
+  const oz = cp.z + _camFwd.z * startOff;
+
+  let best = null;
+  for (let i = 0; i < _gProbeOffsets.length; i++) {
+    const [sx, sy] = _gProbeOffsets[i];
+    let dx = _camFwd.x + _gCamRight.x * sx + _gCamUp.x * sy;
+    let dy = _camFwd.y + _gCamRight.y * sx + _gCamUp.y * sy;
+    let dz = _camFwd.z + _gCamRight.z * sx + _gCamUp.z * sy;
+    const dl = Math.hypot(dx, dy, dz) || 1;
+    dx /= dl; dy /= dl; dz /= dl;
+    const h = raycastCity(city, ox, oy, oz, dx, dy, dz, maxRange + 2);
+    if (!h || h.surface !== 'building') continue;
+    const range = Math.hypot(h.x - hx, h.y - hy, h.z - hz);
+    if (range < 2.0 || range > maxRange) continue;
+    best = { hit: h, range, nearRoof: isNearRoofEdge(h) };
+    break;
+  }
+  if (!best) return null;
+  out.hit = true;
+  out.surface = best.hit.surface;
+  out.x = best.hit.x; out.y = best.hit.y; out.z = best.hit.z;
+  out.nx = best.hit.nx; out.ny = best.hit.ny; out.nz = best.hit.nz;
+  return { hit: out, range: best.range, nearRoof: best.nearRoof };
 }
 
 function tryGrapple() {
   if (!joined || !local.alive || draftOpen || grapple.state !== 'idle' || grapple.cool > 0) return;
   const res = findGrappleTarget(_aim);
-  if (!res) { grapple.cool = 0.14; return; }
-  const { hit, range } = res;
+  if (!res) { grapple.cool = 0.12; return; }
+  const { hit, range, nearRoof } = res;
   const hx = local.x, hy = local.y + 1.2, hz = local.z;
 
   // Cancel wall-run cleanly if grappling mid-wallrun
   wallRun.active = false;
   wallRun.side = 0;
-
-  let nearRoof = hit.surface === 'building' && hit.ny > 0.5;
-  if (!nearRoof && hit.surface === 'building') {
-    for (const b of city.buildings) {
-      if (hit.x >= b.x - b.w / 2 - 0.3 && hit.x <= b.x + b.w / 2 + 0.3 &&
-          hit.z >= b.z - b.d / 2 - 0.3 && hit.z <= b.z + b.d / 2 + 0.3 &&
-          Math.abs(hit.y - b.h) < 2.4) {
-        nearRoof = true;
-        break;
-      }
-    }
-  }
 
   grapple.state = 'flying';
   grapple.surface = hit.surface;
@@ -1612,6 +1734,7 @@ function tryGrapple() {
   grapple.len = range;
   grapple.ropeLen = range;
   grapple.travel = 0;
+  grapple.pullTime = 0;
   grapple.nearRoof = nearRoof;
 
   send({ t: 'grapple', on: true, x: grapple.ax, y: grapple.ay, z: grapple.az });
@@ -1647,7 +1770,13 @@ function shakeByDistance(x, y, z, amount) {
   if (f > 0) shake = Math.max(shake, amount * f * f + 0.06 * f);
 }
 
+const _projTargets = [];
+
 function updateProjectiles(dt) {
+  _projTargets.length = 0;
+  for (const r of remotes.values()) if (r.alive) _projTargets.push(r);
+  if (joined && local.alive && myId !== null) _projTargets.push(local);
+
   for (const [id, p] of projectiles) {
     const speed = Math.hypot(p.vx, p.vy, p.vz) || 1;
     const total = Math.max(1, Math.min(24, Math.ceil((speed * dt) / 0.25)));
@@ -1656,7 +1785,7 @@ function updateProjectiles(dt) {
     let removed = false;
 
     for (let s = 0; s < total; s++) {
-      const ev = advanceProjectile(city, p, sub);
+      const ev = advanceProjectile(city, p, sub, _projTargets);
       if (!ev) continue;
       if (ev.kind === 'bounce') {
         if (p.owner === myId || speed > 8) {
@@ -1738,10 +1867,16 @@ function updateLocal(dt) {
     }
   }
 
-  // ---- rigid grapple state machine
+  // ---- upgraded slingshot grapple state machine
   if (grapple.state !== 'idle' && (!active || !keys.has('KeyE'))) {
-    if (grapple.nearRoof && local.vy > -2) {
-      local.vy = Math.max(local.vy, 6.4 * st.jumpMult);
+    // Slingshot release: preserve swing momentum and pop smoothly upward over rooftops or fast whips!
+    if (grapple.state === 'pull') {
+      const hSpd = Math.hypot(local.vx, local.vz);
+      if (grapple.nearRoof && local.vy > -3) {
+        local.vy = Math.max(local.vy, 7.0 * st.jumpMult);
+      } else if (hSpd > 9.5 && local.vy > -4) {
+        local.vy = Math.max(local.vy, 5.2 * st.jumpMult);
+      }
     }
     endGrapple();
   }
@@ -1750,12 +1885,15 @@ function updateLocal(dt) {
     if (grapple.travel >= grapple.len) {
       grapple.travel = grapple.len;
       grapple.state = 'pull';
+      grapple.pullTime = 0;
       local.onGround = false;
       local.airJumps = 1 + (st.extraAirJumps || 0); // grapple latch refreshes air jumps!
       local.sliding = false;
       wallRun.active = false;
       wallRun.side = 0;
-      const targetY = grapple.surface === 'ground' ? Math.max(grapple.ay + 0.95, local.y + 1.05) : grapple.ay;
+      const targetY = grapple.surface === 'ground'
+        ? Math.max(grapple.ay + 0.95, local.y + 1.05)
+        : (grapple.nearRoof ? grapple.ay + 1.15 : grapple.ay);
       const dxA = local.x - grapple.ax;
       const dyA = (local.y + 1.2) - targetY;
       const dzA = local.z - grapple.az;
@@ -1768,14 +1906,15 @@ function updateLocal(dt) {
         local.vy -= vOut * uy;
         local.vz -= vOut * uz;
       }
-      const kick = 10.2 * st.grappleSpeedMult;
+      // Crisp initial whip-in that preserves existing sideways swing speed!
+      const kick = 11.6 * st.grappleSpeedMult;
       local.vx -= ux * kick;
       local.vy -= uy * kick;
       local.vz -= uz * kick;
-      local.vy = Math.max(local.vy, grapple.surface === 'ground' ? 3.2 : 2.8);
-      effects.impact(grapple.ax, grapple.ay, grapple.az, CHARACTERS[local.char].accent, 'bounce');
+      local.vy = Math.max(local.vy, grapple.surface === 'ground' ? 3.6 : 3.4);
+      effects.impact(grapple.ax, grapple.ay, grapple.az, CHARACTERS[local.char].accent, 'bounce', grapple.nx, grapple.ny, grapple.nz);
       sfx.grappleLatch();
-      shake = Math.max(shake, 0.1);
+      shake = Math.max(shake, 0.12);
       hud.setGrapple('pull');
     }
   }
@@ -1846,33 +1985,48 @@ function updateLocal(dt) {
   if (grapple.state === 'pull') {
     onGround = false;
     local.sliding = false;
-    // For ground grapples, keep vertical pull plane near waist height so we glide smoothly without slamming asphalt!
-    const effAy = grapple.surface === 'ground' ? Math.max(grapple.ay + 0.95, local.y + 1.05) : grapple.ay;
+    grapple.pullTime += dt;
+    // Smoothly arc over rooftop parapets (`nearRoof`) and keep ground grapples gliding above asphalt!
+    const effAy = grapple.surface === 'ground'
+      ? Math.max(grapple.ay + 0.95, local.y + 1.05)
+      : (grapple.nearRoof ? grapple.ay + 1.15 : grapple.ay);
     const dxA = local.x - grapple.ax;
     const dyA = (local.y + 1.2) - effAy;
     const dzA = local.z - grapple.az;
     const L = Math.hypot(dxA, dyA, dzA) || 0.001;
+    const ux = dxA / L, uy = dyA / L, uz = dzA / L;
+    // Check if the player swung cleanly past the anchor so we auto-slingshot instead of yanking backward
+    const lookDotToAnchor = -(fx * ux + fz * uz);
+    const swungPast = grapple.pullTime > 0.28 && L < 4.8 && lookDotToAnchor < -0.35;
 
     if (local.jumpBuf > 0) {
-      vy = Math.max(vy + 4.4, jumpVel * 1.06);
-      vx += fx * 4.2;
-      vz += fz * 4.2;
+      // High-energy Titanfall Slingshot Vault: keeps swing momentum + adds forward & upward pop!
+      vy = Math.max(vy + 4.8, jumpVel * 1.16);
+      vx += fx * 5.2 * st.grappleSpeedMult;
+      vz += fz * 5.2 * st.grappleSpeedMult;
+      if (grapple.nearRoof) local.airJumps = Math.max(local.airJumps, 1);
       local.jumpBuf = 0;
+      endGrapple();
+      sfx.jump();
+    } else if (swungPast) {
+      vy = Math.max(vy, 5.4 * st.jumpMult);
       endGrapple();
       sfx.jump();
     } else if (L <= GR.reach) {
       if (grapple.surface === 'ground') {
         const hSpd = Math.hypot(vx, vz);
-        const targetSpd = Math.max(hSpd, 16.0 * st.moveMult);
+        const targetSpd = Math.max(hSpd, 17.5 * st.moveMult);
         if (hSpd > 0.5) { vx = (vx / hSpd) * targetSpd; vz = (vz / hSpd) * targetSpd; }
         else { vx = fx * targetSpd; vz = fz * targetSpd; }
-        vy = Math.max(vy, 4.4 * st.jumpMult);
+        vy = Math.max(vy, 5.0 * st.jumpMult);
         endGrapple();
         sfx.jump();
       } else if (grapple.nearRoof) {
-        vx = -grapple.nx * 5.4 + fx * 3.4;
-        vz = -grapple.nz * 5.4 + fz * 3.4;
-        vy = 8.2 * st.jumpMult;
+        // Crisp auto-mantle vault right onto the rooftop!
+        vx = -grapple.nx * 6.0 + fx * 4.2;
+        vz = -grapple.nz * 6.0 + fz * 4.2;
+        vy = 9.0 * st.jumpMult;
+        local.airJumps = Math.max(local.airJumps, 1);
         endGrapple();
         sfx.jump();
       } else {
@@ -1882,34 +2036,44 @@ function updateLocal(dt) {
       }
     } else {
       grapple.ropeLen = Math.max(GR.reach * 0.9, Math.min(grapple.ropeLen, L) - reelSpeed * dt);
-      const ux = dxA / L, uy = dyA / L, uz = dzA / L;
       vy -= GR.pullGravity * st.gravMult * dt;
-      if (moving) {
-        const mDotU = mx * ux + mz * uz;
-        const tx = mx - mDotU * ux;
+      const steerMult = st.airCtrlMult * (st.grappleSteerMult || 1);
+      // Responsive WASD + look-orbit pendulum swing steering around the anchor!
+      let sx = moving ? mx : 0;
+      let sz = moving ? mz : 0;
+      if (iz > 0) {
+        sx += fx * 0.45;
+        sz += fz * 0.45;
+      }
+      const sl = Math.hypot(sx, sz);
+      if (sl > 0.01) {
+        sx /= sl; sz /= sl;
+        const mDotU = sx * ux + sz * uz;
+        const tx = sx - mDotU * ux;
         const ty = -mDotU * uy;
-        const tz = mz - mDotU * uz;
-        const steer = GR.swingSteer * st.airCtrlMult * dt;
+        const tz = sz - mDotU * uz;
+        const steer = GR.swingSteer * steerMult * dt;
         vx += tx * steer; vy += ty * steer; vz += tz * steer;
       }
       const vOut = vx * ux + vy * uy + vz * uz;
       const targetRadial = -reelSpeed;
       if (vOut > targetRadial) {
-        const corr = (targetRadial - vOut) * Math.min(1, dt * 26);
+        const corr = (targetRadial - vOut) * Math.min(1, dt * 24);
         vx += ux * corr; vy += uy * corr; vz += uz * corr;
         const vOut2 = vx * ux + vy * uy + vz * uz;
         if (vOut2 > 0) { vx -= ux * vOut2; vy -= uy * vOut2; vz -= uz * vOut2; }
       }
-      const tanDamp = Math.exp(-dt * 0.42);
+      // Minimal tangential drag so pendulum whips carry real momentum!
+      const tanDamp = Math.exp(-dt * 0.22);
       vx *= tanDamp; vz *= tanDamp;
     }
   } else if (grapple.state === 'cling') {
     onGround = false;
     vx = vy = vz = 0;
     if (local.jumpBuf > 0) {
-      vx = grapple.nx * 6.2 + fx * 4.0;
-      vz = grapple.nz * 6.2 + fz * 4.0;
-      vy = 8.8 * st.jumpMult;
+      vx = grapple.nx * 7.2 + fx * 5.2;
+      vz = grapple.nz * 7.2 + fz * 5.2;
+      vy = 9.4 * st.jumpMult;
       local.jumpBuf = 0;
       endGrapple();
       sfx.jump();
@@ -2280,6 +2444,41 @@ const _pivot = new THREE.Vector3();
 const _camPos = new THREE.Vector3();
 const _look = new THREE.Vector3();
 
+const _aaRes = { strength: 0, onBody: false, tx: 0, ty: 0, tz: 0 };
+
+function findCrosshairAssistTarget(ox, oy, oz, fx, fy, fz) {
+  if (!deployed || !local.alive || draftOpen || remotes.size === 0) return null;
+  const maxCone = 6.2 * (Math.PI / 180);
+  const cosMax = Math.cos(maxCone);
+  let bestAng = maxCone;
+  let found = false;
+
+  for (const r of remotes.values()) {
+    if (!r.alive) continue;
+    const tx = r.x, ty = r.y + 1.06, tz = r.z;
+    const dx = tx - ox, dy = ty - oy, dz = tz - oz;
+    const dist = Math.hypot(dx, dy, dz);
+    if (dist < 2.2 || dist > 46) continue;
+    const ux = dx / dist, uy = dy / dist, uz = dz / dist;
+    const dot = fx * ux + fy * uy + fz * uz;
+    if (dot < cosMax) continue;
+    const ang = Math.acos(clamp(dot, -1, 1));
+    if (ang >= bestAng) continue;
+    if (raycastCity(city, ox, oy, oz, ux, uy, uz, dist - 0.55)) continue;
+
+    bestAng = ang;
+    _aaRes.tx = tx;
+    _aaRes.ty = ty;
+    _aaRes.tz = tz;
+    _aaRes.strength = Math.pow(clamp(1 - ang / maxCone, 0, 1), 1.3);
+    _aaRes.onBody =
+      raySphere(ox, oy, oz, fx, fy, fz, r.x, r.y + BODY.head.y, r.z, BODY.head.r + 0.08, 0.2, dist + 1) > 0 ||
+      raySphere(ox, oy, oz, fx, fy, fz, r.x, r.y + BODY.torso.y, r.z, BODY.torso.r + 0.08, 0.2, dist + 1) > 0;
+    found = true;
+  }
+  return found ? _aaRes : null;
+}
+
 function updateCamera(dt) {
   const intro = !deployed;
   if (intro) cam.yaw -= dt * 0.18;
@@ -2289,6 +2488,31 @@ function updateCamera(dt) {
   if (intro) {
     cam.curPitch = damp(cam.curPitch, CAM.introPitch, 9, dt);
   } else {
+    // Subtle crosshair friction + micro rotational adhesion when tracking a visible enemy
+    const prePitch = clamp(cam.pitch + cam.recoilPitch, CAM.minPitch, CAM.maxPitch);
+    const preCp = Math.cos(prePitch), preSp = Math.sin(prePitch);
+    const preFx = Math.sin(cam.yaw) * preCp, preFy = -preSp, preFz = Math.cos(cam.yaw) * preCp;
+    const eyeY = cam.smoothY + cam.curEye;
+    const aa = findCrosshairAssistTarget(local.x, eyeY, local.z, preFx, preFy, preFz);
+    aimAssist.friction = damp(aimAssist.friction, aa ? aa.strength : 0, 16, dt);
+
+    const activeInput = local.speed > 0.8 || Math.hypot(cam.lookDx, cam.lookDy) > 0.25;
+    if (aa && !aa.onBody && activeInput && (pointerLocked || dragOrbit)) {
+      const adx = aa.tx - local.x;
+      const ady = aa.ty - eyeY;
+      const adz = aa.tz - local.z;
+      const horiz = Math.hypot(adx, adz);
+      if (horiz > 0.5) {
+        const wantYaw = Math.atan2(adx, adz);
+        const wantPitch = clamp(-Math.atan2(ady, horiz), CAM.minPitch, CAM.maxPitch);
+        const dYaw = Math.atan2(Math.sin(wantYaw - cam.yaw), Math.cos(wantYaw - cam.yaw));
+        const dPitch = wantPitch - cam.pitch;
+        const rate = Math.min(1, dt * 1.45 * aa.strength);
+        const maxStep = 0.0055; // <= ~0.31° per frame so it never feels snappy
+        cam.yaw += clamp(dYaw * rate, -maxStep, maxStep);
+        cam.pitch = clamp(cam.pitch + clamp(dPitch * rate * 0.75, -maxStep, maxStep), CAM.minPitch, CAM.maxPitch);
+      }
+    }
     cam.curPitch = cam.pitch;
   }
 
@@ -2419,12 +2643,14 @@ function updateHud() {
   const target = deployed && local.alive && !draftOpen && grapple.state === 'idle' ? findGrappleTarget(_aim) : null;
   grapple.canLock = !!target;
   grapple.lockSurface = target ? target.hit.surface : null;
-  hud.setGrappleReady(!!target, grapple.state !== 'idle', grapple.lockSurface);
+  grapple.lockDist = target ? target.range : 0;
+  grapple.lockRoof = target ? !!target.nearRoof : false;
+  hud.setGrappleReady(!!target, grapple.state !== 'idle', grapple.lockSurface, grapple.lockDist, grapple.lockRoof);
 
   const moveState = wallRun.active
     ? (wallRun.side === 1 ? 'WALL RUN R · SPACE JUMP' : 'WALL RUN L · SPACE JUMP')
     : (local.sliding ? 'SLIDING · SPACE HOP'
-      : (grapple.state === 'pull' ? 'RIGID WINCH'
+      : (grapple.state === 'pull' ? 'SLINGSHOT · A/D SWING · SPACE VAULT'
         : (gameTime < local.jumpPadMsgUntil ? 'JUMP PAD LAUNCH'
           : (gameTime < local.doubleJumpMsgUntil ? 'DOUBLE JUMP' : ''))));
   hud.setMoveTelemetry(Math.hypot(local.vx, local.vz), moveState);
